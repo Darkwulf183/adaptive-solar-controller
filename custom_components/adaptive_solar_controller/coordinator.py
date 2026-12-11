@@ -23,6 +23,7 @@ from . import switch_confirm
 from .storage import LearningStore
 from .rebound_learning import rebuild_reference_model, predicted_sag
 from .passive_pv import estimate, summary
+from . import passive_ramp
 from .safety import OK, TRIP_RESULTS, UndervoltageGuard
 
 _LOGGER = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
         self._last_relaxed_v = None
         self._last_pause_record = 0.0
         self._passive_cache = None
+        self._passive_today_cache = None
 
 
     async def async_start(self) -> None:
@@ -589,9 +591,9 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
         except Exception:
             _LOGGER.exception("ASC could not set %s to %s", entity_id, value)
 
-    def _passive_pv_stats(self):
+    def _passive_pv_stats(self, today=None):
         s = self.controller.state
-        today = dt_util.as_local(dt_util.utcnow()).date()
+        today = today or dt_util.as_local(dt_util.utcnow()).date()
         key = (s.passive_pv_import_count, len(s.passive_pv_daily_kwh), today)
         if self._passive_cache and self._passive_cache[0] == key:
             return self._passive_cache[1]
@@ -599,6 +601,35 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
                  summary(s.passive_pv_daily_kwh, today)["theoretical_weight"])
         self._passive_cache = (key, stats)
         return stats
+
+    def _passive_pv_today(self, now):
+        s = self.controller.state
+        today = now.date()
+        key = (s.passive_pv_import_count, len(s.passive_pv_daily_kwh), today)
+        if self._passive_today_cache and self._passive_today_cache[0] == key:
+            return self._passive_today_cache[1]
+        value = estimate(s.passive_pv_daily_kwh, today)
+        self._passive_today_cache = (key, value)
+        return value
+
+    def _passive_ramp_data(self, now, result, snap) -> dict:
+        """dev4: advance the passive PV ramp and return its display values (planner does not read them)."""
+        s = self.controller.state
+        days = len(s.passive_pv_daily_kwh)
+        actual = snap.daily_production_kwh if snap.daily_production_kwh is not None else s.actual_pv_today_kwh
+        events = passive_ramp.update(s, now, days, self._passive_pv_today(now), result.seasonal_expected_today_kwh, actual)
+        if events: result.events = tuple(result.events) + tuple(events)
+        passive_tomorrow, theoretical = self._passive_pv_stats(now.date())
+        weight = passive_ramp.active_weight(days, theoretical, s.passive_pv_ramp_start_ts, now.timestamp(), s.passive_pv_learn_factor)
+        return {
+            "passive_pv_active_weight": weight,
+            "passive_pv_learn_factor": s.passive_pv_learn_factor,
+            "passive_pv_error_kwh": None if s.passive_pv_error_ema_kwh < 0 else s.passive_pv_error_ema_kwh,
+            "seasonal_error_kwh": None if s.seasonal_error_ema_kwh < 0 else s.seasonal_error_ema_kwh,
+            "passive_pv_expected_tomorrow_kwh": passive_tomorrow,
+            "passive_pv_blended_tomorrow_kwh": passive_ramp.blended(result.seasonal_expected_tomorrow_kwh, passive_tomorrow, weight),
+            "passive_pv_active_weight_pct": round(weight * 100, 1),
+        }
 
     async def _async_send_lock_off(self, entity_id: str, now: float) -> str:
         """Send turn_off for the FULL lock; repeat and alert while the switch stays on."""
@@ -932,7 +963,9 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             "absorption_status": absorption.absorption_status,
             "full_anchor_source": absorption.full_anchor_source,
         }
+        ramp = self._passive_ramp_data(now, result, snap)
         data = {
+            **ramp,
             **absorption_data,
             "capacity_change_reason":capacity_change_reason,
             "hard_cutoff_voltage_v": self.controller.state.hard_cutoff_voltage_v,
@@ -1015,9 +1048,11 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
                 "seasonal_history_days":self.controller.state.seasonal_history_days,
                 "seasonal_history_coverage":round(min(1.0,self.controller.state.seasonal_history_days / 1100),4),
                 "passive_pv_days":len(self.controller.state.passive_pv_daily_kwh),
-                "passive_pv_expected_tomorrow_kwh":self._passive_pv_stats()[0],
+                "passive_pv_expected_tomorrow_kwh":ramp["passive_pv_expected_tomorrow_kwh"],
                 "passive_pv_theoretical_weight":self._passive_pv_stats()[1],
-                "passive_pv_active_weight":0.0,
+                "passive_pv_active_weight":ramp["passive_pv_active_weight"],
+                "passive_pv_learn_factor":ramp["passive_pv_learn_factor"], "passive_pv_error_kwh":ramp["passive_pv_error_kwh"],
+                "seasonal_error_kwh":ramp["seasonal_error_kwh"], "passive_pv_blended_tomorrow_kwh":ramp["passive_pv_blended_tomorrow_kwh"],
                 "seasonal_week_samples":sum(float(v.get("count",0)) for v in self.controller.state.seasonal_buckets.values()),
                 "seasonal_forecast_weight":round(max(0.05,result.seasonal_confidence*0.75)/(max(0.05,result.seasonal_confidence*0.75)+max(0.05,result.forecast_trust)),4) if result.seasonal_expected_tomorrow_kwh is not None and result.corrected_forecast_tomorrow_kwh is not None else (1.0 if result.seasonal_expected_tomorrow_kwh is not None else 0.0),
                 "inverter_max_power_w":self.controller.state.inverter_max_power_w,

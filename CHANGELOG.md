@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.9 dev4 (Teststand, nicht veröffentlicht)
+
+- **Panel-Verlaufskurven repariert:** Batteriespannung, Batteriestrom, PV und Netz zeigten „Keine Verlaufsdaten“. Ursache seit 0.4.8 (Panel liest die
+  Sensoren aus der Konfiguration): Der 24-h-Verlauf wurde geladen, bevor die Konfiguration da war, also nur für den ASC-Zielwert, und danach 5 Minuten
+  nicht neu geladen. Jetzt wartet der Verlauf auf die Konfiguration und lädt sofort neu, wenn sich die Sensorliste während des Ladens ändert.
+  Nur Panel, keine Änderung an Regelung, Planer oder Schutz.
+- **Passives PV-Modell als lernende Rampe (nur Anzeige):** Das Gewicht des passiven Modells (CSV-Import) steigt ab dem ersten Start über 72 h
+  progressiv von 0 an (erst langsam, dann schneller), gedeckelt auf 70 % bzw. das theoretische Gewicht. Jeden Abend ab 20 Uhr werden die
+  Tageserwartungen (passiv und Saison, Stand erster Zyklus des Tages) mit dem echten PV-Ertrag verglichen; der Lernfaktor (Start 0,7) ändert
+  sich um höchstens 0,05 pro Tag, ein Ausreißertag bewirkt also wenig. Notbremse: unter 30 importierten Tagen bleibt das Gewicht 0.
+  Neue Sensoren *Passive PV active weight*, *Passive PV learn factor*, *Passive PV error*, *Seasonal PV error*, *Blended PV expectation tomorrow*,
+  Anzeige im Reiter Lernen (Saisonlernen). Recorder: `passive_pv_active_weight` ist jetzt belegt, neue Spalten `passive_pv_learn_factor`,
+  `passive_pv_error_kwh`, `seasonal_error_kwh`, `passive_pv_blended_tomorrow_kwh` (die heutige Datei wird deshalb als `_old.csv` archiviert).
+  Ereignisse `PASSIVE_PV_RAMP_START`, `PASSIVE_PV_EVAL:…`. **Der Planer nutzt das Gewicht noch nicht.**
+- Hinweis: Dashboard-Fix und Rampe sind auf Wunsch zusammen in einem Teststand.
+
 ## 0.4.9 dev3 (Teststand, nicht veröffentlicht)
 
 - **Messqualität bei kleinem Strom:** Bei |Strom| ≤ 1 A gilt ein Zeitversatz zwischen Spannungs- und Stromsensor bis 120 s als in Ordnung (sonst 5 s).

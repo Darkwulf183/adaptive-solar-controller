@@ -82,6 +82,8 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
     historyDays:"sensor.adaptive_solar_controller_seasonal_history_days",
     battery:E.battery,current:E.current,pv:E.pv,events:"sensor.adaptive_solar_controller_asc_event_marker",flight:"sensor.adaptive_solar_controller_flight_recorder_file",
     switchStatus:"sensor.adaptive_solar_controller_inverter_switch_status",emergency:"switch.adaptive_solar_controller_emergency_power_reserve",resetFull:"button.adaptive_solar_controller_reset_learned_full_charge_voltage",fullVoltage:"sensor.adaptive_solar_controller_learned_full_charge_voltage",
+    passiveWeight:"sensor.adaptive_solar_controller_passive_pv_active_weight",passiveFactor:"sensor.adaptive_solar_controller_passive_pv_learn_factor",
+    passiveErr:"sensor.adaptive_solar_controller_passive_pv_error",seasonalErr:"sensor.adaptive_solar_controller_seasonal_pv_error",blendTomorrow:"sensor.adaptive_solar_controller_blended_pv_expectation_tomorrow",
     backupOut:"sensor.adaptive_solar_controller_backup_inverter_output",load:"sensor.adaptive_solar_controller_estimated_house_load",predLoad:"sensor.adaptive_solar_controller_predicted_load"
   }; }
   get ids() { return this._ids || (this._ids = Object.values(this.cfg)); }
@@ -95,7 +97,8 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
       this._root.addEventListener("change", (e) => this._onChange(e));
     }
     if (!this._pcTried && !(this._pcRetryAt > Date.now())) { this._pcTried = true; this._loadPanelConfig(); }
-    if (Date.now() - this._histAt > 300000) this._loadHist();
+    // Verlauf erst laden, wenn die konfigurierten Sensoren bekannt sind (sonst fehlen Spannung/Strom/PV/Netz).
+    if ((this._pc || this._pcRetryAt) && Date.now() - this._histAt > 300000) this._loadHist();
     const sig = this._tab + "\u0002" + this._histAt + "\u0002" +
       this.ids.map((id) => { const e = h.states[id]; return e ? e.state + "|" + (e.attributes?.unit_of_measurement || "") : "-"; }).join("\u0001");
     if (sig === this._sig && this._root.firstChild) return;
@@ -118,6 +121,7 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
     this._histBusy = true;
     try {
       const c = this.cfg, ids = [c.battery, c.current, c.grid, c.applied, c.pv].filter(Boolean);
+      this._histIds = ids.join(",");
       if (!ids.length) return;
       const end = new Date(), start = new Date(end.getTime() - 24 * 3600 * 1000);
       const r = await this._hass.callWS({
@@ -137,7 +141,12 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
       }
       this._hist = out;
     } catch (e) { /* Verlauf ist optional; nächster Versuch in 5 min */ }
-    finally { this._histAt = Date.now(); this._histBusy = false; this._sig = null; this.render(); }
+    finally {
+      // Kam die Panel-Konfiguration während des Ladens an, sofort mit den richtigen Sensoren neu laden.
+      const c = this.cfg, now = [c.battery, c.current, c.grid, c.applied, c.pv].filter(Boolean).join(",");
+      this._histAt = now === this._histIds ? Date.now() : 0;
+      this._histBusy = false; this._sig = null; this.render();
+    }
   }
   _down(pts, n) {
     if (pts.length <= n) return pts;
@@ -344,7 +353,9 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
       <p class="hint">Gezielte LOW-Kalibrierung nur mit bestätigtem FULL-Anker aus demselben Zyklus. Das Rückfederungsmodell ist vorläufig; importierte Messpunkte sind keine erfolgreiche Kapazitätskalibrierung.</p>`, { icon: "🔬" });
     const season = this.card("Saisonlernen", `
       ${this.row("Importierte historische Tage", c.historyDays, 0, "")}${this.row("Erwartung heute", c.seasonalToday, 2, "kWh")}${this.row("Erwartung morgen", c.seasonalTomorrow, 2, "kWh")}${this.meter("Saison-Konfidenz", c.seasonalConf)}
-      <p class="hint">Historische Tage sind importierte Datenpunkte, kein Beweis für eine abgeschlossene Lernphase.</p>`, { icon: "📅" });
+      <div class="sep"></div>
+      ${this.row("Passives Modell: Gewicht", c.passiveWeight, 1, "%")}${this.row("Lernfaktor (0–1)", c.passiveFactor, 2, "")}${this.row("Fehler passiv (Ø)", c.passiveErr, 2, "kWh")}${this.row("Fehler Saison (Ø)", c.seasonalErr, 2, "kWh")}${this.row("Gemischte Erwartung morgen", c.blendTomorrow, 2, "kWh")}
+      <p class="hint">Historische Tage sind importierte Datenpunkte, kein Beweis für eine abgeschlossene Lernphase. Das Gewicht des passiven Modells steigt über 72 h an (max. 70 %) und wird jeden Abend am echten PV-Ertrag nachgelernt. Nur Anzeige: Der Planer nutzt es noch nicht.</p>`, { icon: "📅" });
     return `<div class="cols">${store}${learn}${env}${full}${low}${season}</div>`;
   }
 

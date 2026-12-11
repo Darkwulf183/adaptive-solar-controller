@@ -67,6 +67,15 @@ class LearningState:
     passive_pv_daily_kwh: dict[str, float] = field(default_factory=dict)
     passive_pv_imported_at: str | None = None
     passive_pv_import_count: int = 0
+    # dev4: progressive, self-learning ramp of the passive model (display only, planner does not read it).
+    passive_pv_ramp_start_ts: float | None = None
+    passive_pv_learn_factor: float = 0.7
+    passive_pv_snapshot_day: str | None = None
+    passive_pv_snapshot_passive_kwh: float = 0.0
+    passive_pv_snapshot_seasonal_kwh: float = 0.0
+    passive_pv_eval_day: str | None = None
+    passive_pv_error_ema_kwh: float = -1.0  # -1 = no evaluation yet
+    seasonal_error_ema_kwh: float = -1.0
 
     # Battery model generation. v3 = ASC v0.4.2 energy-state estimator.
     battery_model_version: int = 3
@@ -275,6 +284,8 @@ class LearningState:
             "low_anchor_hold_seconds", "low_anchor_release_seconds", "relaxed_hold_seconds", "last_capacity_sample_kwh",
             "progressive_gamma", "planning_reserve_adjustment", "planner_reserve_error_ema", "power_envelope_multiplier",
             "lead_full_priority", "lead_plan_target_fraction", "lead_plan_priority", "lead_plan_start_energy_kwh", "lead_plan_peak_fraction", "lead_emergency_days", "lead_full_target_days", "planning_confidence_ema", "battery_energy_charged_total_kwh", "battery_energy_discharged_total_kwh", "absorption_seconds",
+            "passive_pv_learn_factor", "passive_pv_snapshot_passive_kwh", "passive_pv_snapshot_seasonal_kwh",
+            "passive_pv_error_ema_kwh", "seasonal_error_ema_kwh",
         ):
             setattr(state, name, float(getattr(state, name)))
         # v0.3.x could learn high above the new default strategy maximum. Clamp
