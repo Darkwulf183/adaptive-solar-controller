@@ -53,6 +53,19 @@ const T = {
   pt_turn_off_failed: "Durchleitung: Abschaltbefehl fehlgeschlagen", pt_turn_off_confirmed: "Durchleitung: für die Nacht aus",
   pt_manual_on: "Durchleitung: von Hand eingeschaltet", pt_on_confirmed: "Durchleitung: wieder an", pt_turn_on_sent: "Durchleitung: Einschaltbefehl gesendet",
   pt_turn_on_pending: "Durchleitung: Einschalten läuft", pt_turn_on_failed: "Durchleitung: Einschalten fehlgeschlagen",
+  reassert_off_pending: "Strom wieder da: Abschaltung läuft", controller_disabled: "Regelung aus (keine Aktion)",
+  ez1_unavailable: "EZ1: nicht erreichbar", ez1_manual_on: "EZ1: von Hand eingeschaltet", ez1_off_pending: "EZ1: Abschaltung läuft",
+  ez1_off_sent: "EZ1: Abschaltbefehl gesendet", ez1_off_retry: "EZ1: Abschaltung wird wiederholt", ez1_off_unconfirmed: "EZ1: Abschaltung nicht bestätigt",
+  ez1_off_failed: "EZ1: Abschaltbefehl fehlgeschlagen", ez1_off_confirmed: "EZ1: Abschaltung bestätigt", ez1_held_off: "EZ1: aus (Schutz)",
+  ez1_already_off: "EZ1: bereits aus (von Hand)", ez1_released_manual_on: "EZ1: von Hand eingeschaltet, freigegeben", ez1_on_sent: "EZ1: wieder eingeschaltet",
+  ez1_on_failed: "EZ1: Einschalten fehlgeschlagen", ez1_idle: "EZ1: Normalbetrieb",
+  main_unavailable: "Hauptschalter: nicht erreichbar", main_manual_on: "Hauptschalter: von Hand eingeschaltet", main_off_pending: "Hauptschalter: Abschaltung läuft",
+  main_off_sent: "Hauptschalter: Abschaltbefehl gesendet", main_off_retry: "Hauptschalter: Abschaltung wird wiederholt", main_off_unconfirmed: "Hauptschalter: Abschaltung nicht bestätigt",
+  main_off_failed: "Hauptschalter: Abschaltbefehl fehlgeschlagen", main_off_confirmed: "Hauptschalter: Abschaltung bestätigt", main_held_off: "Hauptschalter: aus (Notabschaltung)",
+  main_already_off: "Hauptschalter: bereits aus (von Hand)", main_released_manual_on: "Hauptschalter: von Hand eingeschaltet, freigegeben", main_on_sent: "Hauptschalter: wieder eingeschaltet",
+  main_on_failed: "Hauptschalter: Einschalten fehlgeschlagen", main_idle: "Hauptschalter: Normalbetrieb",
+  hold: "Gehalten bis zur Erholung", wlan_unstable: "WLAN instabil: direkt mit abgeschaltet", no_inverter_switch: "Kein WR-Schalter konfiguriert",
+  fallback: "Rückfall: WR-Schalter nicht bestätigt aus", waiting: "Wartet auf Bestätigung der WR-Schalter", released_after_recovery: "Nach Erholung wieder eingeschaltet",
   pt_off_night: "Durchleitung: nachts aus", pt_active: "Durchleitung aktiv", pt_off_not_owned: "Durchleitung: Wechselrichter aus (von Hand)", pt_idle: "Normalbetrieb",
 };
 const SENSOR_NAMES = { battery_voltage: "Batteriespannung", battery_current: "Batteriestrom", grid: "Netzleistung", inverter_output: "Inverter-Ausgang" };
@@ -92,7 +105,7 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
     lowStatus:"sensor.adaptive_solar_controller_low_recovery_status",lowStep:"sensor.adaptive_solar_controller_low_recovery_step",lowRuns:"sensor.adaptive_solar_controller_low_recovery_successful_runs",
     historyDays:"sensor.adaptive_solar_controller_seasonal_history_days",
     battery:E.battery,current:E.current,pv:E.pv,events:"sensor.adaptive_solar_controller_asc_event_marker",flight:"sensor.adaptive_solar_controller_flight_recorder_file",
-    switchStatus:"sensor.adaptive_solar_controller_inverter_switch_status",emergency:"switch.adaptive_solar_controller_emergency_power_reserve",ptAuto:"switch.adaptive_solar_controller_pv_passthrough_automatic",dayMode:"sensor.adaptive_solar_controller_day_mode",dayModeReason:"sensor.adaptive_solar_controller_day_mode_reason",ptLimit:"sensor.adaptive_solar_controller_pv_passthrough_limit",ptSwitch:"sensor.adaptive_solar_controller_pv_passthrough_switch_status",resetFull:"button.adaptive_solar_controller_reset_learned_full_charge_voltage",fullVoltage:"sensor.adaptive_solar_controller_learned_full_charge_voltage",
+    switchStatus:"sensor.adaptive_solar_controller_inverter_switch_status",emergency:"switch.adaptive_solar_controller_emergency_power_reserve",ptAuto:"switch.adaptive_solar_controller_pv_passthrough_automatic",dayMode:"sensor.adaptive_solar_controller_day_mode",dayModeReason:"sensor.adaptive_solar_controller_day_mode_reason",ptLimit:"sensor.adaptive_solar_controller_pv_passthrough_limit",ptSwitch:"sensor.adaptive_solar_controller_pv_passthrough_switch_status",backupSwitch:"sensor.adaptive_solar_controller_backup_inverter_switch_status",mainSwitch:"sensor.adaptive_solar_controller_main_switch_status",mainReason:"sensor.adaptive_solar_controller_main_switch_reason",outages:"sensor.adaptive_solar_controller_inverter_switch_outages_72h",resetFull:"button.adaptive_solar_controller_reset_learned_full_charge_voltage",fullVoltage:"sensor.adaptive_solar_controller_learned_full_charge_voltage",
     passiveWeight:"sensor.adaptive_solar_controller_passive_pv_active_weight",passiveFactor:"sensor.adaptive_solar_controller_passive_pv_learn_factor",
     passiveErr:"sensor.adaptive_solar_controller_passive_pv_error",seasonalErr:"sensor.adaptive_solar_controller_seasonal_pv_error",blendTomorrow:"sensor.adaptive_solar_controller_blended_pv_expectation_tomorrow",
     backupOut:"sensor.adaptive_solar_controller_backup_inverter_output",load:"sensor.adaptive_solar_controller_estimated_house_load",predLoad:"sensor.adaptive_solar_controller_predicted_load"
@@ -382,7 +395,7 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
     const status = this.card("Batterieschutz", `
       <div class="state ${okish ? "ok" : cs.startsWith("cutoff") ? "bad" : "warn"}"><b>${okish ? "Alles in Ordnung" : this.esc(this.lab(c.cutoffStatus))}</b><span>${okish ? "Keine Unterspannung, keine Verriegelung." : "Siehe Details unten."}</span></div>
       ${ladder}
-      ${this.rowT("Abschaltstatus / Verriegelung", c.cutoffStatus)}${this.rowT("Wechselrichter-Schalter (Sperre)", c.switchStatus)}${this.row("Gemessene Batteriespannung", c.battery, 2, "V")}${this.rowT("Messqualität", c.measureQuality)}`, { icon: "🛡️", cls: "wide" });
+      ${this.rowT("Abschaltstatus / Verriegelung", c.cutoffStatus)}${this.rowT("Wechselrichter-Schalter (Sperre)", c.switchStatus)}${this.rowT("Backup-WR-Schalter (EZ1)", c.backupSwitch)}${this.rowT("Hauptschalter", c.mainSwitch)}${this.rowT("Hauptschalter: Grund", c.mainReason)}${this.row("WR-Schalter nicht erreichbar (72 h, ab 10 = WLAN instabil)", c.outages, 0)}${this.row("Gemessene Batteriespannung", c.battery, 2, "V")}${this.rowT("Messqualität", c.measureQuality)}`, { icon: "🛡️", cls: "wide" });
     const limits = this.card("Grenzwerte", `
       ${this.row("LOW-Abschaltgrenze (erholt) – Einstellung", c.cutoffSetting, 1, "V")}${this.row("Tatsächlich konfigurierte LOW-Grenze", c.cutoffActual, 1, "V")}${this.row("Notabschaltung (Klemmenspannung)", c.emergencySetting, 1, "V")}
       <p class="hint">Einstellwerte anklicken, um sie zu ändern.</p>`, { icon: "📏" });

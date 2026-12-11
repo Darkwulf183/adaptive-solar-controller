@@ -20,6 +20,7 @@ from .controller import AdaptiveController, PlantSnapshot
 from .flight_recorder import FlightRecorder
 from .lock_owner import ADOPTED, PENDING, RELEASED, reconcile_lock_owner
 from . import switch_confirm
+from . import extra_switches
 from .storage import LearningStore
 from .rebound_learning import rebuild_reference_model, predicted_sag
 from .passive_pv import estimate, summary
@@ -62,6 +63,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
         self._last_pause_record = 0.0
         self._passive_cache = None
         self._passive_today_cache = None
+        self._ensure_extras()
 
 
     async def async_start(self) -> None:
@@ -440,6 +442,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
         self._last_cutoff_status = await self._async_manage_cutoff(
             c["battery_voltage"], c["battery_current"], c["inverter_output"]
         )
+        await self._async_manage_extra_switches()
 
     async def _async_notify(self, title: str, message: str, notification_id: str) -> None:
         """Persistent notification plus optional phone push (cfg notify_service, e.g. notify.mobile_app_x)."""
@@ -514,7 +517,11 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
                 # ASC takes ownership of the (off) switch so the normal FULL release can switch it on.
                 adopt_id = self.cfg.get(CONF_INVERTER_POWER_SWITCH) or ""
                 sw_state = self._state(adopt_id) if adopt_id and adopt_id != self.cfg.get(CONF_SOLAR_ENABLE) else None
-                if sw_state is not None and sw_state.state == "off" and state.cutoff_full_required_ts:
+                main_sw = (self.cfg.get(CONF_MAIN_SWITCH) or "").strip()
+                shelly_off_by_us = bool(main_sw) and main_sw in (state.extra_switches_owned or [])
+                # dev6: if ASC cut the supply with the main switch, the inverter switch cannot report "off"
+                # (no power). Keep holding it, it is switched off again when the supply returns.
+                if sw_state is not None and (sw_state.state == "off" or (shelly_off_by_us and sw_state.state != "on")) and state.cutoff_full_required_ts:
                     state.inverter_full_lock_owned = True
                     state.inverter_full_lock_entity = adopt_id
                     await self.store.async_save(state)
@@ -679,6 +686,8 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             return PENDING
         if switch is None or switch.state not in ("on", "off"):
             return "switch_unavailable"
+        if switch.state == "off":
+            self._main_reassert_until = None
         # Monitor/Off is observational only, including release actions.
         if mode not in (MODE_ADAPTIVE, MODE_PREDICTIVE) or not self.controller.enabled:
             return "monitor_no_action"
@@ -691,7 +700,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             if owned:
                 observed = self._lock_off.observe(switch.state, now)
                 if switch.state == "on":
-                    if observed == switch_confirm.IDLE:
+                    if observed == switch_confirm.IDLE and not self._main_reassert_active():
                         # No open switch-off command of ours: someone switched it on manually.
                         state.inverter_full_lock_owned = False
                         state.inverter_full_lock_entity = ""
@@ -719,6 +728,12 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             return result
         if not owned:
             return "no_lock"
+        if switch.state == "on" and self._main_reassert_active():
+            # dev6: supply came back after our main-switch cutoff and the inverter started "on".
+            now = time.monotonic()
+            if self._lock_off.observe(switch.state, now) == switch_confirm.PENDING:
+                return "reassert_off_pending"
+            return await self._async_send_lock_off(entity_id, now)
         if switch.state == "on":
             state.inverter_full_lock_owned = False
             state.inverter_full_lock_entity = ""
@@ -766,7 +781,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
         if owned:
             observed = self._lock_off.observe(switch.state, now)
             if switch.state == "on":
-                if observed == switch_confirm.IDLE:
+                if observed == switch_confirm.IDLE and not self._main_reassert_active():
                     self._emergency_manual_on = True  # somebody (you) switched it on on purpose
                     state.inverter_full_lock_owned = False
                     state.inverter_full_lock_entity = ""
@@ -887,6 +902,139 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
         await self.store.async_save(state)
         await self.async_request_refresh()
 
+    def _ensure_extras(self) -> None:
+        """dev6 state for the extra switches (also for coordinators built without __init__ in tests)."""
+        if getattr(self, "_ez1", None) is None:
+            self._ez1 = extra_switches.GuardedSwitch("ez1")
+            self._shelly = extra_switches.GuardedSwitch("main")
+            self._outages = extra_switches.OutageCounter()
+            self._shelly_not_off_since = None
+            self._main_reassert_until = None
+            self._extra = {"backup_switch_status": "not_configured", "main_switch_status": "not_configured",
+                           "main_switch_reason": "none", "switch_outages_72h": 0, "wlan_unstable": 0}
+
+    def _main_reassert_active(self) -> bool:
+        until = getattr(self, "_main_reassert_until", None)
+        return until is not None and time.monotonic() < until
+
+    def _extra_data(self) -> dict:
+        self._ensure_extras()
+        return dict(self._extra)
+
+    def _sw(self, entity_id: str) -> str | None:
+        st = self._state(entity_id) if entity_id else None
+        return None if st is None else st.state
+
+    async def _async_apply_guard(self, guard, entity_id: str, demand: bool, now: float, label: str) -> str:
+        """Carry out one GuardedSwitch decision: persist ownership before switching off, confirm, alert."""
+        state = self.controller.state
+        owned = entity_id in state.extra_switches_owned
+        d = guard.decide(demand, self._sw(entity_id), owned, now)
+
+        async def set_owned(value: bool) -> None:
+            items = [e for e in state.extra_switches_owned if e != entity_id]
+            if value:
+                items.append(entity_id)
+            state.extra_switches_owned = items
+            await self.store.async_save(state)
+
+        if d.action == "turn_off":
+            if not owned:
+                await set_owned(True)
+            try:
+                await self.hass.services.async_call("switch", "turn_off", {"entity_id": entity_id}, blocking=True)
+            except Exception:
+                _LOGGER.exception("ASC could not turn off %s", entity_id)
+                if not owned:
+                    await set_owned(False)
+                return f"{guard.prefix}_off_failed"
+            guard.sent_off(now)
+            if guard.unconfirmed:
+                persistent_notification.async_create(
+                    self.hass,
+                    f"ASC hat {guard.tracker.attempts}-mal versucht, {label} ({entity_id}) abzuschalten, "
+                    "der Schalter meldet aber weiter 'an'. Bitte von Hand prüfen.",
+                    title="ASC: Abschaltung nicht bestätigt",
+                    notification_id=f"asc_{guard.prefix}_off_unconfirmed",
+                )
+                return f"{guard.prefix}_off_unconfirmed"
+            return d.status
+        if d.action == "turn_on":
+            try:
+                await self.hass.services.async_call("switch", "turn_on", {"entity_id": entity_id}, blocking=True)
+            except Exception:
+                _LOGGER.exception("ASC could not turn on %s", entity_id)
+                return f"{guard.prefix}_on_failed"
+            await set_owned(False)
+            return d.status
+        if d.owned != owned:
+            await set_owned(d.owned)
+        if d.status.endswith("off_confirmed"):
+            persistent_notification.async_dismiss(self.hass, f"asc_{guard.prefix}_off_unconfirmed")
+        return d.status
+
+    async def _async_manage_extra_switches(self) -> dict:
+        """dev6: backup inverter (EZ1) follows every protective switch-off of the main inverter;
+        the main switch (Shelly) acts only on the battery cutoff, as fallback or when Wi-Fi is unstable."""
+        self._ensure_extras()
+        if self.controller is None:
+            return self._extra
+        async with self._safety_lock:
+            return await self._async_manage_extra_switches_locked()
+
+    async def _async_manage_extra_switches_locked(self) -> dict:
+        state = self.controller.state
+        now, wall = time.monotonic(), time.time()
+        solar_enable = self.cfg.get(CONF_SOLAR_ENABLE)
+        inv_id = self.cfg.get(CONF_INVERTER_POWER_SWITCH) or ""
+        if inv_id == solar_enable:
+            inv_id = ""
+        ez1_id = (self.cfg.get(CONF_BACKUP_INVERTER_SWITCH) or "").strip()
+        main_id = (self.cfg.get(CONF_MAIN_SWITCH) or "").strip()
+        if ez1_id and ez1_id in (inv_id, main_id):
+            ez1_id = ""
+        if main_id and main_id in (inv_id, ez1_id):
+            main_id = ""
+        wr_ids = [e for e in (inv_id, ez1_id) if e]
+        shelly_owned = bool(main_id) and main_id in state.extra_switches_owned
+
+        # Wi-Fi quality: count outages of the inverter switches (not while our main switch cut the supply).
+        counting = not shelly_owned and (not main_id or self._sw(main_id) == "on")
+        if any(self._outages.update(state.switch_outage_ts, e, self._sw(e), now, counting, wall) for e in wr_ids):
+            state.switch_outage_ts = extra_switches.prune(state.switch_outage_ts, wall)
+            await self.store.async_save(state)
+        outages = extra_switches.recent_outages(state.switch_outage_ts, wall)
+        unstable = outages >= extra_switches.UNSTABLE_MIN_OUTAGES
+
+        ez1_status = "not_configured" if not ez1_id else "controller_disabled"
+        main_status = "not_configured" if not main_id else "controller_disabled"
+        main_reason = "none"
+        if self.controller.enabled:
+            latched = bool(self._cutoff_latched)
+            mode = getattr(self.controller, "mode", MODE_MONITOR)
+            active = mode in (MODE_ADAPTIVE, MODE_PREDICTIVE)
+            if ez1_id:
+                ez1_demand = latched or bool(state.inverter_full_lock_owned) or (bool(state.emergency_reserve_enabled) and active)
+                ez1_status = await self._async_apply_guard(self._ez1, ez1_id, ez1_demand, now, "den Backup-Wechselrichter")
+            if main_id:
+                wr_states = [self._sw(e) for e in wr_ids]
+                if latched and any(s != "off" for s in wr_states):
+                    if self._shelly_not_off_since is None:
+                        self._shelly_not_off_since = now
+                else:
+                    self._shelly_not_off_since = None
+                need, main_reason = extra_switches.shelly_needed(
+                    latched, shelly_owned, unstable, wr_states, self._shelly_not_off_since, now)
+                main_status = await self._async_apply_guard(self._shelly, main_id, need, now, "den Hauptschalter")
+                if shelly_owned and main_id not in state.extra_switches_owned:
+                    # Supply is back: inverters that start "on" are switched off again while ASC holds them.
+                    self._ez1.reassert_until = now + extra_switches.REASSERT_S
+                    self._main_reassert_until = now + extra_switches.REASSERT_S
+                    main_reason = "released_after_recovery"
+        self._extra = {"backup_switch_status": ez1_status, "main_switch_status": main_status,
+                       "main_switch_reason": main_reason, "switch_outages_72h": outages, "wlan_unstable": int(unstable)}
+        return self._extra
+
     def _backup_output_w(self) -> float | None:
         """Read-only: actual output power of the backup inverter (EZ1), None when not configured/unavailable."""
         entity = self.cfg.get("backup_power_sensor") or ""
@@ -954,6 +1102,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
                 "inverter_output_w": critical.get("inverter_output"),
                 "inverter_power_switch": switch_entity, "inverter_switch_state": sw.state if sw else "not_configured",
                 "inverter_full_lock_owned": state.inverter_full_lock_owned,
+                **self._extra_data(),
             })
         return data
 
@@ -990,7 +1139,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             "battery_energy_charged_total_kwh":s.battery_energy_charged_total_kwh if s else 0.0,
             "battery_energy_discharged_total_kwh":s.battery_energy_discharged_total_kwh if s else 0.0,
             "hard_cutoff_voltage_v":s.hard_cutoff_voltage_v if s else 22.8,
-            "hard_cutoff_status":self._last_cutoff_status, "flight_recorder_path":str(self.recorder.path), "version":VERSION, "inverter_switch_action":None, "backup_output_w":self._backup_output_w(), "events":"",
+            "hard_cutoff_status":self._last_cutoff_status, "flight_recorder_path":str(self.recorder.path), "version":VERSION, "inverter_switch_action":None, "backup_output_w":self._backup_output_w(), "events":"", **self._extra_data(),
         }
 
     async def _async_update_data(self) -> dict:
@@ -999,6 +1148,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
         critical = self._critical_inputs()
         self._last_cutoff_status = await self._async_manage_cutoff(
             critical["battery_voltage"], critical["battery_current"], critical["inverter_output"])
+        await self._async_manage_extra_switches()
         solar_enabled, release_error = self._solar_release()
         if not solar_enabled:
             if self._solar_was_enabled: self.controller.reset_transient()
@@ -1122,6 +1272,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             "passthrough_switch_status":passthrough_switch,
             "passthrough_auto_enabled":self.controller.state.passthrough_auto_enabled,
             "flight_recorder_path":str(self.recorder.path), "version":VERSION, "inverter_switch_action":switch_action, "backup_output_w":self._backup_output_w(), "events":",".join(result.events),
+            **self._extra_data(),
         }
 
         if self.controller.state.flight_recorder_enabled:
@@ -1193,6 +1344,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             "hard_cutoff_status":cutoff_action,
             "inverter_power_switch":inverter_switch_entity, "inverter_switch_state":inverter_switch_state,
                 "inverter_full_lock_owned":self.controller.state.inverter_full_lock_owned, "inverter_switch_action":switch_action, "backup_output_w":self._backup_output_w(),
+                **self._extra_data(),
             })
 
         self._cycles_since_save += 1

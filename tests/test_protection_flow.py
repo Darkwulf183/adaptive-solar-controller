@@ -460,6 +460,166 @@ class EmergencyReserveFlow(unittest.TestCase):
         self.assertEqual([x for x in c.hass.calls if x[1] == "turn_on"], [])
 
 
+EZ1 = "switch.ez1_power"
+SHELLY = "switch.shelly_main"
+
+
+class ExtraSwitchFlow(unittest.TestCase):
+    """dev6: EZ1 folgt jeder Schutzabschaltung, Shelly nur bei Notabschaltung (Rückfall / WLAN instabil)."""
+    def setUp(self):
+        self.clock = Clock()
+        self._orig = coord_mod.time.monotonic
+        coord_mod.time.monotonic = self.clock
+        NOTES.created.clear(); NOTES.dismissed.clear()
+
+    def tearDown(self): coord_mod.time.monotonic = self._orig
+
+    def make(self, main="on", ez1="on", shelly=None):
+        c = make(main)
+        c.controller.mode = "adaptive"
+        c.cfg["backup_inverter_switch"] = EZ1
+        c.hass.set(EZ1, ez1)
+        if shelly is not None:
+            c.cfg["main_switch"] = SHELLY
+            c.hass.set(SHELLY, shelly)
+        return c
+
+    def cycle(self, c, v=22.5, a=-5.0):
+        run(c._async_manage_cutoff(v, a, 300.0))
+        r = run(c._async_manage_extra_switches())
+        self.clock.advance(10)
+        return dict(r)
+
+    def test_cutoff_switches_both_inverters_off(self):
+        c = self.make()
+        out = [self.cycle(c) for _ in range(5)]
+        self.assertIn(("switch", "turn_off", SWITCH), c.hass.calls)
+        self.assertIn(("switch", "turn_off", EZ1), c.hass.calls)
+        self.assertIn(EZ1, c.controller.state.extra_switches_owned)
+        self.assertIn("ez1_off_confirmed", [o["backup_switch_status"] for o in out])
+
+    def test_ez1_stays_off_until_main_inverter_released_after_full(self):
+        c = self.make()
+        for _ in range(5): self.cycle(c)
+        self.cycle(c, v=24.0, a=3.0)   # erholt: Haupt-WR wartet auf FULL
+        self.assertTrue(c.controller.state.inverter_full_lock_owned)
+        self.assertEqual(self.cycle(c, v=24.0, a=3.0)["backup_switch_status"], "ez1_held_off")
+        st = c.controller.state
+        st.last_full_anchor_ts = coord_mod.time.time() - 4000
+        st.cutoff_full_required_ts = coord_mod.time.time() - 20000
+        self.assertEqual(run(c._async_manage_full_lock("lead_post_full", "adaptive")), "turn_on_sent")
+        self.assertEqual(self.cycle(c, v=24.0, a=3.0)["backup_switch_status"], "ez1_on_sent")
+        self.assertIn(("switch", "turn_on", EZ1), c.hass.calls)
+        self.assertNotIn(EZ1, st.extra_switches_owned)
+
+    def test_ez1_off_by_hand_is_never_switched_on(self):
+        c = self.make(ez1="off")
+        for _ in range(5): self.cycle(c)
+        self.cycle(c, v=24.0, a=3.0)
+        c.controller.state.inverter_full_lock_owned = False
+        self.cycle(c, v=24.0, a=3.0)
+        self.assertNotIn(("switch", "turn_on", EZ1), c.hass.calls)
+
+    def test_ez1_manual_on_during_cutoff_is_respected(self):
+        c = self.make()
+        for _ in range(4): self.cycle(c)
+        c.hass.set(EZ1, "on")
+        calls = len([x for x in c.hass.calls if x[2] == EZ1])
+        out = [self.cycle(c) for _ in range(4)]
+        self.assertEqual(out[-1]["backup_switch_status"], "ez1_manual_on")
+        self.assertEqual(len([x for x in c.hass.calls if x[2] == EZ1]), calls)
+
+    def test_emergency_reserve_and_full_lock_switch_ez1(self):
+        c = self.make()
+        c.controller.state.emergency_reserve_enabled = True
+        self.assertEqual(self.cycle(c, v=26.0)["backup_switch_status"], "ez1_off_sent")
+        c.controller.state.emergency_reserve_enabled = False
+        c.controller.state.inverter_full_lock_owned = True
+        self.assertEqual(self.cycle(c, v=26.0)["backup_switch_status"], "ez1_off_confirmed")
+        c.controller.state.inverter_full_lock_owned = False
+        self.assertEqual(self.cycle(c, v=26.0)["backup_switch_status"], "ez1_on_sent")
+
+    def test_monitor_mode_emergency_does_not_switch_ez1(self):
+        c = self.make()
+        c.controller.mode = "monitor"
+        c.controller.state.emergency_reserve_enabled = True
+        self.cycle(c, v=26.0)
+        self.assertEqual(c.hass.calls, [])
+
+    def test_controller_disabled_switches_nothing(self):
+        c = self.make(shelly="on")
+        c.controller.enabled = False
+        c._cutoff_latched = True
+        out = self.cycle(c)
+        self.assertEqual([x for x in c.hass.calls if x[2] in (EZ1, SHELLY)], [])
+        self.assertEqual(out["backup_switch_status"], "controller_disabled")
+
+    def test_shelly_not_switched_when_inverters_confirm_off(self):
+        c = self.make(shelly="on")
+        out = [self.cycle(c) for _ in range(12)]
+        self.assertNotIn(("switch", "turn_off", SHELLY), c.hass.calls)
+        self.assertEqual(out[-1]["main_switch_reason"], "waiting")
+
+    def test_shelly_fallback_when_inverter_switch_unreachable(self):
+        c = self.make(main="unavailable", shelly="on")
+        out = [self.cycle(c) for _ in range(6)]
+        self.assertNotIn(("switch", "turn_off", SHELLY), c.hass.calls)   # < 60 s
+        out += [self.cycle(c) for _ in range(5)]
+        self.assertIn(("switch", "turn_off", SHELLY), c.hass.calls)
+        self.assertIn("fallback", [o["main_switch_reason"] for o in out])
+        self.assertIn(SHELLY, c.controller.state.extra_switches_owned)
+
+    def test_shelly_immediately_when_wifi_unstable(self):
+        c = self.make(shelly="on")
+        now = coord_mod.time.time()
+        c.controller.state.switch_outage_ts = [now - 3600] * 10
+        out = [self.cycle(c) for _ in range(3)]
+        self.assertIn(("switch", "turn_off", SHELLY), c.hass.calls)
+        self.assertEqual(out[-1]["wlan_unstable"], 1)
+
+    def test_shelly_back_on_after_recovery_and_inverter_held_off(self):
+        c = self.make(main="unavailable", shelly="on")
+        for _ in range(12): self.cycle(c)
+        self.assertEqual(c.hass.get(SHELLY).state, "off")
+        out = self.cycle(c, v=24.0, a=3.0)     # erholt
+        self.assertEqual(out["main_switch_status"], "main_on_sent")
+        self.assertIn(("switch", "turn_on", SHELLY), c.hass.calls)
+        st = c.controller.state
+        self.assertTrue(st.inverter_full_lock_owned)            # Haupt-WR wird weiter gehalten
+        self.assertIsNotNone(st.cutoff_full_required_ts)
+        # Versorgung zurück, WR startet "an": ASC schaltet ihn wieder aus statt "von Hand" anzunehmen
+        c.hass.set(SHELLY, "on"); c.hass.set(SWITCH, "on")
+        r = run(c._async_manage_full_lock("healthy", "adaptive"))
+        self.assertEqual(r, "turn_off_sent")
+        self.assertTrue(st.inverter_full_lock_owned)
+
+    def test_shelly_manual_on_is_respected(self):
+        c = self.make(main="unavailable", shelly="on")
+        for _ in range(12): self.cycle(c)
+        c.hass.set(SHELLY, "on")
+        n = len(c.hass.calls)
+        out = [self.cycle(c) for _ in range(3)]
+        self.assertEqual(out[-1]["main_switch_status"], "main_manual_on")
+        self.assertEqual(len([x for x in c.hass.calls[n:] if x[2] == SHELLY]), 0)
+
+    def test_outages_counted_only_when_longer_than_15s(self):
+        c = self.make(main="off", ez1="off", shelly="on")
+        c.hass.set(SWITCH, "unavailable")
+        self.cycle(c, v=26.0)
+        c.hass.set(SWITCH, "off")
+        self.cycle(c, v=26.0)
+        self.assertEqual(c.controller.state.switch_outage_ts, [])
+        c.hass.set(SWITCH, "unavailable")
+        for _ in range(3): out = self.cycle(c, v=26.0)
+        self.assertEqual(out["switch_outages_72h"], 1)
+
+    def test_same_switch_as_inverter_is_ignored(self):
+        c = self.make()
+        c.cfg["main_switch"] = SWITCH
+        out = self.cycle(c)
+        self.assertEqual(out["main_switch_status"], "not_configured")
+
+
 class PassthroughSwitchFlow(unittest.TestCase):
     """PV-Durchleitung: nachts aus, morgens an, nur eigene Abschaltung, Hand hat Vorrang."""
     def setUp(self):

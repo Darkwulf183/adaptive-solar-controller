@@ -63,6 +63,8 @@ def _schema(values: dict | None = None) -> vol.Schema:
     ] = _entity_selector(["input_boolean", "switch"])
 
     _optional_entity(schema, CONF_INVERTER_POWER_SWITCH, values, domain="switch")
+    _optional_entity(schema, CONF_BACKUP_INVERTER_SWITCH, values, domain="switch")
+    _optional_entity(schema, CONF_MAIN_SWITCH, values, domain=["switch", "input_boolean"])
 
     _notify = values.get(CONF_NOTIFY_SERVICE, DEFAULTS.get(CONF_NOTIFY_SERVICE, ""))
     schema[vol.Optional(CONF_NOTIFY_SERVICE, default=_notify or "")] = selector.TextSelector()

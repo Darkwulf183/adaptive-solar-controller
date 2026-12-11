@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.9 dev6 (Teststand, nicht veröffentlicht)
+
+- **Backup-Wechselrichter (EZ1) wird mitgeschaltet:** Neues optionales Feld *Backup-Wechselrichter-Schalter*. Notabschaltung, FULL-Sperre und
+  Notstrom-Vorsorge schalten den EZ1 zusammen mit dem Haupt-Wechselrichter aus, mit eigener Abschaltbestätigung (Rücklesen, Wiederholung nach
+  15 s, Meldung nach 3 Versuchen). Wieder eingeschaltet wird er erst, wenn ASC auch den Haupt-Wechselrichter freigibt (nach einer
+  Notabschaltung also erst nach neuem FULL), und nur, wenn ASC ihn selbst ausgeschaltet hat. Von Hand Ein- oder Ausschalten hat Vorrang.
+  Die PV-Durchleitung schaltet weiter nur den Haupt-Wechselrichter.
+- **Hauptschalter (Shelly), nur bei Notabschaltung:** Neues optionales Feld *Hauptschalter*. Rückfall: Ist ein Wechselrichter-Schalter 60 s nach
+  der Notabschaltung nicht bestätigt aus (hängt oder nicht erreichbar), schaltet ASC den Hauptschalter aus. Waren die Wechselrichter-Schalter in
+  den letzten 72 h mindestens 10-mal länger als 15 s nicht erreichbar (WLAN instabil), geht der Hauptschalter sofort mit aus. Er bleibt aus, bis
+  sich die Batterie erholt hat (wie bisher ≥ Grenze + 0,8 V bei Ladestrom ≥ 0,5 A), dann schaltet ASC ihn wieder ein. Kommen die
+  Wechselrichter dabei „an“ hoch, schaltet ASC sie in den ersten 10 Minuten wieder aus (gilt nicht als Handeingriff); sie bleiben bis zum
+  neuen FULL aus. Ausfälle, die ASC selbst mit dem Hauptschalter verursacht, werden nicht gezählt.
+- **Sichtbar:** Sensoren *Backup inverter switch status*, *Main switch status*, *Main switch reason*, *Inverter switch outages 72h*. Panel:
+  Karte Batterieschutz. Recorder: neue Spalten `backup_switch_status`, `main_switch_status`, `main_switch_reason`, `switch_outages_72h`,
+  `wlan_unstable` (die heutige Datei wird als `_old.csv` archiviert).
+- Beide Felder leer = Verhalten wie dev5. Nur ohne Home Assistant getestet (178 Tests).
+
 ## 0.4.9 dev5 (Teststand, nicht veröffentlicht)
 
 - **Neuer Tagesmodus „PV-Durchleitung“ (Akku bleibt voll):** Einmal am Tag, sobald die PV morgens 10 min lang ≥ 50 W liefert, entscheidet der

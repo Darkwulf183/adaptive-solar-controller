@@ -225,6 +225,9 @@ class LearningState:
     day_mode_reason: str = "not_decided"
     passthrough_auto_enabled: bool = True
     passthrough_switch_owned: bool = False
+    # v0.4.9 dev6: zusätzliche Schalter (EZ1, Shelly-Hauptschalter), die ASC selbst ausgeschaltet hat
+    extra_switches_owned: list[str] = field(default_factory=list)
+    switch_outage_ts: list[float] = field(default_factory=list)
     battery_energy_charged_total_kwh: float = 0.0
     battery_energy_discharged_total_kwh: float = 0.0
 
@@ -294,6 +297,8 @@ class LearningState:
             "passive_pv_error_ema_kwh", "seasonal_error_ema_kwh",
         ):
             setattr(state, name, float(getattr(state, name)))
+        state.extra_switches_owned = [str(e) for e in (state.extra_switches_owned or []) if e]
+        state.switch_outage_ts = [float(t) for t in (state.switch_outage_ts or [])][-200:]
         # v0.3.x could learn high above the new default strategy maximum. Clamp
         # only the diagnostic value; no historical response/prediction learning is lost.
         state.learned_battery_high_v = min(state.learned_battery_high_v, state.battery_strategy_max_v)
