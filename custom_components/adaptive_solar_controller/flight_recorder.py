@@ -30,6 +30,7 @@ FIELDS = [
     "absorption_elapsed_min","absorption_required_min","absorption_remaining_min","absorption_status","full_anchor_source",
     "calibration_state","blocked_reason","inverter_power_switch","inverter_switch_state","inverter_full_lock_owned","inverter_switch_action","backup_output_w",
     "emergency_reserve","cutoff_credit_v","cutoff_relaxed_v",
+    "day_mode","day_mode_reason","pv_day_active","passthrough_limit_w","passthrough_switch_status",
 ]
 
 

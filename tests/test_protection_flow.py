@@ -460,6 +460,139 @@ class EmergencyReserveFlow(unittest.TestCase):
         self.assertEqual([x for x in c.hass.calls if x[1] == "turn_on"], [])
 
 
+class PassthroughSwitchFlow(unittest.TestCase):
+    """PV-Durchleitung: nachts aus, morgens an, nur eigene Abschaltung, Hand hat Vorrang."""
+    def setUp(self):
+        self.clock = Clock()
+        self._orig = coord_mod.time.monotonic
+        coord_mod.time.monotonic = self.clock
+        NOTES.created.clear(); NOTES.dismissed.clear()
+
+    def tearDown(self): coord_mod.time.monotonic = self._orig
+
+    def make(self, switch_state="on"):
+        c = make(switch_state)
+        c._pt_off = switch_confirm.SwitchOffTracker(confirm_after_s=15.0)
+        c._pt_manual_on = False
+        c._pt_last_on_cmd = None
+        return c
+
+    def cycle(self, c, mode="pv_passthrough", pv=True, lock="no_lock", advance=10):
+        r = run(c._async_manage_passthrough_switch(mode, pv, lock))
+        self.clock.advance(advance)
+        return r
+
+    def ons(self, c): return [x for x in c.hass.calls if x[1] == "turn_on"]
+
+    def test_day_runs_without_switching(self):
+        c = self.make()
+        self.assertEqual(self.cycle(c), "pt_active")
+        self.assertEqual(c.hass.calls, [])
+
+    def test_evening_off_then_morning_on(self):
+        c = self.make()
+        self.assertEqual(self.cycle(c, pv=False), "pt_turn_off_sent")
+        self.assertTrue(c.controller.state.passthrough_switch_owned)
+        self.assertEqual(self.cycle(c, pv=False), "pt_turn_off_confirmed")
+        self.assertEqual(self.cycle(c, pv=False), "pt_off_night")
+        self.assertEqual(self.cycle(c, pv=True), "pt_turn_on_sent")
+        self.assertEqual(len(self.ons(c)), 1)
+        c.hass.set(SWITCH, "on")
+        self.assertEqual(self.cycle(c, pv=True), "pt_on_confirmed")
+        self.assertFalse(c.controller.state.passthrough_switch_owned)
+
+    def test_morning_on_also_when_planner_chose_normal(self):
+        c = self.make()
+        self.cycle(c, pv=False); self.cycle(c, pv=False)
+        self.assertEqual(self.cycle(c, mode="normal", pv=True), "pt_turn_on_sent")
+
+    def test_turn_on_not_repeated_every_cycle(self):
+        c = self.make()
+        self.cycle(c, pv=False); self.cycle(c, pv=False)
+        c.hass.follow_command = True
+        self.cycle(c, pv=True)                                   # Schalter bleibt (noch) aus
+        self.assertEqual(self.cycle(c, pv=True), "pt_turn_on_pending")
+        self.assertEqual(len(self.ons(c)), 1)
+
+    def test_manual_off_is_never_switched_on(self):
+        c = self.make("off")
+        self.assertEqual(self.cycle(c, pv=True), "pt_off_not_owned")
+        self.assertEqual(self.cycle(c, mode="normal", pv=True), "pt_idle")
+        self.assertEqual(self.ons(c), [])
+
+    def test_manual_on_at_night_is_respected_until_morning(self):
+        c = self.make()
+        self.cycle(c, pv=False); self.cycle(c, pv=False)
+        c.hass.set(SWITCH, "on")                                 # Benutzer schaltet nachts ein
+        self.assertEqual(self.cycle(c, pv=False), "pt_manual_on")
+        n = len(c.hass.calls)
+        for _ in range(5):
+            self.assertEqual(self.cycle(c, pv=False), "pt_manual_on")
+        self.assertEqual(len(c.hass.calls), n)
+        self.assertEqual(self.cycle(c, pv=True), "pt_active")
+        self.assertEqual(self.cycle(c, pv=False), "pt_turn_off_sent")   # nächster Abend wieder normal
+
+    def test_locks_and_cutoff_have_priority(self):
+        for lock in ("cutoff_priority", "turn_off_sent", "emergency_off", "awaiting_confirmed_full", "monitor_no_action"):
+            c = self.make()
+            self.assertEqual(self.cycle(c, pv=False, lock=lock), "lock_priority")
+            self.assertEqual(c.hass.calls, [])
+        c = self.make()
+        c.controller.state.cutoff_full_required_ts = 123.0
+        self.assertEqual(self.cycle(c, pv=False), "lock_priority")
+
+    def test_owned_off_is_not_switched_on_while_locked(self):
+        c = self.make()
+        self.cycle(c, pv=False); self.cycle(c, pv=False)
+        self.assertEqual(self.cycle(c, pv=True, lock="already_off_not_owned"), "lock_priority")
+        self.assertEqual(self.ons(c), [])
+        self.assertEqual(self.cycle(c, pv=True), "pt_turn_on_sent")    # Sperre vorbei: eigene Abschaltung zurücknehmen
+
+    def test_stuck_switch_retried_and_alerted(self):
+        c = self.make()
+        c.hass.follow_command = False
+        self.assertEqual(self.cycle(c, pv=False, advance=5), "pt_turn_off_sent")
+        self.assertEqual(self.cycle(c, pv=False, advance=20), "pt_turn_off_pending")
+        self.assertEqual(self.cycle(c, pv=False, advance=20), "pt_turn_off_retry")
+        self.assertEqual(self.cycle(c, pv=False, advance=20), "pt_turn_off_unconfirmed")
+        self.assertIn("asc_switch_off_unconfirmed", NOTES.created)
+
+    def test_unavailable_switch_waits(self):
+        c = self.make("unavailable")
+        self.assertEqual(self.cycle(c, pv=False), "switch_unavailable")
+        self.assertEqual(c.hass.calls, [])
+
+
+class PassthroughControllerLimit(unittest.TestCase):
+    """Controller: Durchleitung begrenzt den Ausgang auf die PV, FULL-Sperre bleibt 0 W."""
+    def calc(self, chem="lead_acid", pv=150.0, battery_a=0.0, emergency_days=None):
+        from datetime import datetime
+        ctl_mod = sys.modules[f"{PKG}.controller"]
+        st = storage.LearningState()
+        st.battery_chemistry = chem
+        now = datetime.now().astimezone()
+        st.day_mode, st.day_mode_day, st.day_mode_reason = "pv_passthrough", now.date().isoformat(), "full_and_weak_forecast"
+        if emergency_days is not None:
+            st.last_full_anchor_ts = now.timestamp() - emergency_days * 86400
+        ctl = ctl_mod.AdaptiveController(st)
+        ctl.day_mode.pv_day_active = True
+        snap = ctl_mod.PlantSnapshot(grid_w=400.0, pv_w=pv, daily_production_kwh=0.5, battery_v=27.0, battery_a=battery_a,
+                                     battery_w=battery_a * 27.0, inverter_output_w=pv, target_w=pv, battery_low_v=22.8, backup_w=0.0)
+        return ctl.calculate(snap, now, 0.0, 200.0, 30.0, 100.0, 660.0)
+
+    def test_output_limited_to_pv(self):
+        r = self.calc()
+        self.assertEqual(r.day_mode, "pv_passthrough")
+        self.assertEqual(r.planner_reason, "pv_passthrough_day")
+        self.assertLessEqual(r.effective_limit_w, 150)
+        self.assertLessEqual(r.recommended_w, 150)
+
+    def test_full_emergency_still_wins(self):
+        r = self.calc(emergency_days=12)
+        self.assertEqual(r.chemistry_strategy_state, "lead_full_emergency")
+        self.assertEqual(r.effective_limit_w, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
 

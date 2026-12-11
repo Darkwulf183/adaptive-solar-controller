@@ -24,6 +24,7 @@ from .storage import LearningStore
 from .rebound_learning import rebuild_reference_model, predicted_sag
 from .passive_pv import estimate, summary
 from . import passive_ramp
+from .day_mode import MODE_PASSTHROUGH
 from .safety import OK, TRIP_RESULTS, UndervoltageGuard
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +54,9 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
         self._last_cutoff_status = "ok"
         self._cutoff_notified = False
         self._emergency_manual_on = False
+        self._pt_off = switch_confirm.SwitchOffTracker()
+        self._pt_manual_on = False
+        self._pt_last_on_cmd: float | None = None
         self._last_credit_v = None
         self._last_relaxed_v = None
         self._last_pause_record = 0.0
@@ -788,6 +792,94 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             await self.store.async_save(state)
         return result
 
+    async def _async_manage_passthrough_switch(self, day_mode: str, pv_day_active: bool, lock_status: str) -> str:
+        """Tagesmodus PV-Durchleitung: Wechselrichter unter 30 W PV aus, morgens wieder an.
+
+        ASC schaltet nur einen Wechselrichter wieder ein, den es selbst (für die Durchleitung)
+        ausgeschaltet hat. Von Hand Ein-/Ausschalten hat Vorrang. Notabschaltung,
+        Notstrom-Vorsorge und FULL-Sperre haben Vorrang: dann wird hier nichts geschaltet.
+        """
+        state = self.controller.state
+        entity_id = self.cfg.get(CONF_INVERTER_POWER_SWITCH) or ""
+        if not entity_id:
+            return "not_configured"
+        if lock_status != "no_lock" or self._cutoff_latched or state.cutoff_full_required_ts:
+            return "lock_priority"
+        switch = self._state(entity_id)
+        if switch is None or switch.state not in ("on", "off"):
+            return "switch_unavailable"
+        now = time.monotonic()
+        owned = bool(state.passthrough_switch_owned)
+        if pv_day_active:
+            self._pt_manual_on = False  # neuer PV-Tag: Handeinschalten der Nacht ist erledigt
+        if owned:
+            observed = self._pt_off.observe(switch.state, now)
+            if switch.state == "on":
+                recently_on = self._pt_last_on_cmd is not None and now - self._pt_last_on_cmd < 60.0
+                if observed == switch_confirm.PENDING:
+                    return "pt_turn_off_pending"
+                if observed == switch_confirm.RETRY:
+                    return await self._async_send_pt_off(entity_id, now)
+                if not recently_on:
+                    # Nicht von uns eingeschaltet: von Hand -> respektieren.
+                    state.passthrough_switch_owned = False
+                    self._pt_manual_on = not pv_day_active
+                    await self.store.async_save(state)
+                    return "pt_manual_on"
+                state.passthrough_switch_owned = False
+                await self.store.async_save(state)
+                return "pt_on_confirmed"
+            if observed == switch_confirm.CONFIRMED:
+                return "pt_turn_off_confirmed"
+            if self._pt_last_on_cmd is not None and now - self._pt_last_on_cmd < 60.0:
+                return "pt_turn_on_pending"
+            if pv_day_active:
+                try:
+                    await self.hass.services.async_call("switch", "turn_on", {"entity_id": entity_id}, blocking=True)
+                except Exception:
+                    _LOGGER.exception("ASC could not turn on inverter %s", entity_id)
+                    return "pt_turn_on_failed"
+                self._pt_last_on_cmd = now
+                return "pt_turn_on_sent"
+            return "pt_off_night"
+        if day_mode == MODE_PASSTHROUGH and not pv_day_active and switch.state == "on":
+            if self._pt_manual_on:
+                return "pt_manual_on"
+            state.passthrough_switch_owned = True
+            await self.store.async_save(state)
+            result = await self._async_send_pt_off(entity_id, now)
+            if result == "pt_turn_off_failed":
+                state.passthrough_switch_owned = False
+                await self.store.async_save(state)
+            return result
+        if day_mode == MODE_PASSTHROUGH:
+            return "pt_active" if switch.state == "on" else "pt_off_not_owned"
+        return "pt_idle"
+
+    async def _async_send_pt_off(self, entity_id: str, now: float) -> str:
+        try:
+            await self.hass.services.async_call("switch", "turn_off", {"entity_id": entity_id}, blocking=True)
+        except Exception:
+            _LOGGER.exception("ASC could not turn off inverter %s", entity_id)
+            return "pt_turn_off_failed"
+        self._pt_off.sent(now)
+        if self._pt_off.unconfirmed:
+            persistent_notification.async_create(
+                self.hass,
+                f"ASC hat {self._pt_off.attempts}-mal versucht, den Schalter {entity_id} für die Nacht "
+                "(PV-Durchleitung) abzuschalten, er meldet aber weiter 'an'. Bitte den Wechselrichter prüfen.",
+                title="ASC: Abschaltung nicht bestätigt",
+                notification_id="asc_switch_off_unconfirmed",
+            )
+            return "pt_turn_off_unconfirmed"
+        return "pt_turn_off_sent" if self._pt_off.attempts == 1 else "pt_turn_off_retry"
+
+    async def async_set_passthrough_auto(self, enabled: bool) -> None:
+        state = self.controller.state
+        state.passthrough_auto_enabled = bool(enabled)
+        await self.store.async_save(state)
+        await self.async_request_refresh()
+
     async def async_set_emergency_reserve(self, enabled: bool) -> None:
         state = self.controller.state
         state.emergency_reserve_enabled = bool(enabled)
@@ -933,6 +1025,8 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
         cutoff_action = self._last_cutoff_status
         switch_action = ("cutoff_priority" if self._cutoff_latched else
                          await self._async_manage_full_lock(result.chemistry_strategy_state, result.mode))
+        passthrough_switch = await self._async_manage_passthrough_switch(
+            result.day_mode, result.pv_day_active, switch_action)
         inverter_switch_entity = self.cfg.get(CONF_INVERTER_POWER_SWITCH) or ""
         inverter_switch_state = (self._state(inverter_switch_entity).state if self._state(inverter_switch_entity) else "not_configured")
 
@@ -1023,6 +1117,10 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             "battery_energy_discharged_total_kwh":self.controller.state.battery_energy_discharged_total_kwh,
             "actual_pv_today_kwh":snap.daily_production_kwh,
             "corrected_forecast_today_total_kwh":None if snap.daily_production_kwh is None or result.corrected_forecast_remaining_kwh is None else round(snap.daily_production_kwh + result.corrected_forecast_remaining_kwh,3),
+            "day_mode":result.day_mode, "day_mode_reason":result.day_mode_reason,
+            "pv_day_active":result.pv_day_active, "passthrough_limit_w":result.passthrough_limit_w,
+            "passthrough_switch_status":passthrough_switch,
+            "passthrough_auto_enabled":self.controller.state.passthrough_auto_enabled,
             "flight_recorder_path":str(self.recorder.path), "version":VERSION, "inverter_switch_action":switch_action, "backup_output_w":self._backup_output_w(), "events":",".join(result.events),
         }
 
@@ -1036,6 +1134,9 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
                 "hard_cutoff_voltage_v":self.controller.state.hard_cutoff_voltage_v,
                 "hard_cutoff_status":cutoff_action, "cutoff_credit_v":self._last_credit_v, "cutoff_relaxed_v":self._last_relaxed_v,
                 "emergency_reserve":int(bool(self.controller.state.emergency_reserve_enabled)),
+                "day_mode":result.day_mode, "day_mode_reason":result.day_mode_reason,
+                "pv_day_active":int(bool(result.pv_day_active)), "passthrough_limit_w":result.passthrough_limit_w,
+                "passthrough_switch_status":passthrough_switch,
                 "grid_w":snap.grid_w, "pv_w":snap.pv_w,
                 "battery_v":snap.battery_v, "battery_a":snap.battery_a, "battery_w":snap.battery_w, "inverter_output_w":snap.inverter_output_w,
                 "target_w":snap.target_w, "recommended_w":result.recommended_w, "applied_w":result.applied_w, "raw_target_w":result.raw_target_w,

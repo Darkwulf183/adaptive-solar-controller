@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.9 dev5 (Teststand, nicht veröffentlicht)
+
+- **Neuer Tagesmodus „PV-Durchleitung“ (Akku bleibt voll):** Einmal am Tag, sobald die PV morgens 10 min lang ≥ 50 W liefert, entscheidet der
+  Planer: Ist die Reserve **über 90 %** (Ladezustand sicher genug, kein frisches FULL nötig) und reicht die Prognose (Rest heute + morgen) nicht, um
+  den Akku nach einer normalen Entladung wieder zu füllen, läuft der Tag im Modus PV-Durchleitung. Sonst bleibt alles wie bisher. Die Entscheidung
+  gilt bis zum nächsten Morgen.
+- **Wirkung:** Akku-Budget 0. Der Wechselrichter gibt höchstens so viel ab, wie die PV liefert (und nie mehr als das Haus braucht, 30–660 W).
+  Geregelt wird auf Akkustrom ≈ 0, nicht auf `pv_w`, weil der Laderegler die PV bei vollem Akku drosselt. Entlädt der Akku, wird sofort
+  zurückgenommen; lädt er, wird die Grenze in kleinen Schritten angehoben.
+- **Nachts aus, morgens an:** Fällt die PV 10 min lang unter 30 W, schaltet ASC den Wechselrichter-Schalter aus (mit Besitzmarke und
+  Abschaltbestätigung). Morgens (PV 10 min ≥ 50 W) schaltet ASC ihn wieder ein, aber **nur**, wenn ASC ihn selbst ausgeschaltet hat.
+  Von Hand Ein- oder Ausschalten hat Vorrang (nachts von Hand eingeschaltet bleibt bis zum Morgen an).
+- **Vorrang unverändert:** Notabschaltung > Notstrom-Vorsorge > FULL-Sperre (Halten/Notfall) > PV-Durchleitung. Nach 7/10 Tagen ohne FULL
+  greift die FULL-Sperre wie bisher (die Float-Spannung ergibt kein neues FULL). Rationing ist im Modus ohne Wirkung (Budget 0).
+- **Neu:** Schalter *PV passthrough automatic* (Standard an), Sensoren *Day mode*, *Day mode reason*, *PV passthrough limit*,
+  *PV passthrough switch status*. Panel: Reiter Steuerung + Hinweis „☀️ PV-Durchleitung heute“. Recorder: neue Spalten `day_mode`,
+  `day_mode_reason`, `pv_day_active`, `passthrough_limit_w`, `passthrough_switch_status` (die heutige Datei wird als `_old.csv` archiviert).
+  Ereignisse `PV_DAY_START`, `PV_DAY_END`, `DAY_MODE:<modus>:<grund>`.
+- Bekannt: Die Reserve springt abends nach PV-Ende 10–20 Punkte hoch. Weil morgens entschieden wird, wirkt das hier kaum; der Fehler selbst ist
+  noch offen.
+
 ## 0.4.9 dev4 (Teststand, nicht veröffentlicht)
 
 - **Panel-Verlaufskurven repariert:** Batteriespannung, Batteriestrom, PV und Netz zeigten „Keine Verlaufsdaten“. Ursache seit 0.4.8 (Panel liest die

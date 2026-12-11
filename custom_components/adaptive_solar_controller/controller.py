@@ -5,6 +5,7 @@ from datetime import datetime
 import math
 
 from .battery import BatteryEstimator
+from .day_mode import MODE_PASSTHROUGH, DayModePlanner
 from .rebound_learning import predicted_sag
 from .const import MODE_ADAPTIVE, MODE_OFF, MODE_PREDICTIVE, PREDICTION_MATURE, PREDICTION_USABLE
 from .forecast import SolarForecastLearner
@@ -121,6 +122,10 @@ class ControlResult:
     chemistry_strategy_state: str
     days_since_full: float | None
     rationing_limit_w: float | None = None
+    day_mode: str = "normal"
+    day_mode_reason: str = ""
+    pv_day_active: bool = False
+    passthrough_limit_w: float | None = None
 
 
 class AdaptiveController:
@@ -134,6 +139,7 @@ class AdaptiveController:
         self.battery = BatteryEstimator(state)        # physical battery estimator
         self.planner = EnergyPlanner(state)           # slow energy allowance
         self.strategy = StrategyLearner(state)        # v0.4.3 self-evaluation / power envelope
+        self.day_mode = DayModePlanner(state)         # v0.4.9 dev5: Tagesmodus PV-Durchleitung
         self.mode = state.control_mode
         self.enabled = state.controller_enabled
         self._last_command_target: float | None = None
@@ -254,6 +260,24 @@ class AdaptiveController:
         if rationing_w is not None and not self.state.battery_calibration_enabled:
             effective_limit = min(effective_limit, max(min_target_w, rationing_w + max(0.0, snapshot.pv_w)))
 
+        # v0.4.9 dev5: Tagesmodus. Durchleitung = Akku-Budget 0, Ausgang folgt der PV.
+        day = self.day_mode.update(now=now, pv_w=snapshot.pv_w, decide_kwargs=dict(
+            reserve_fraction=battery.reserve_fraction, energy_confidence=battery.energy_state_confidence,
+            chemistry_state=plan.chemistry_strategy_state, today_remaining_kwh=corrected_remaining,
+            tomorrow_kwh=corrected_tomorrow if corrected_tomorrow is not None else seasonal_tomorrow,
+            expected_need_kwh=plan.expected_need_kwh, usable_capacity_kwh=battery.usable_capacity_kwh,
+            auto_enabled=self.state.passthrough_auto_enabled, emergency_reserve=self.state.emergency_reserve_enabled,
+            cutoff_wait=bool(self.state.cutoff_full_required_ts), calibration=self.state.battery_calibration_enabled,
+        ))
+        passthrough_w = None
+        planner_reason = plan.reason
+        if day.mode == MODE_PASSTHROUGH and not self.state.battery_calibration_enabled:
+            passthrough_w = self.day_mode.passthrough_limit(
+                pv_w=snapshot.pv_w, battery_a=snapshot.battery_a, battery_v=snapshot.battery_v,
+                inverter_output_w=snapshot.inverter_output_w, min_w=min_target_w, max_w=hard_max_w)
+            effective_limit = min(effective_limit, max(min_target_w, passthrough_w))
+            planner_reason = "pv_passthrough_day"
+
         lead_zero_target = (
             self.state.battery_chemistry == "lead_acid"
             and plan.chemistry_strategy_state in ("lead_full_hold", "lead_full_emergency")
@@ -364,7 +388,7 @@ class AdaptiveController:
                 self._last_command_grid = snapshot.grid_w
                 self._last_command_learning_eligible = response_learning_eligible
 
-        events = list(battery.events)
+        events = list(battery.events) + list(day.events)
         if export_escalation == "fast": events.append("FAST_EXPORT")
         elif export_escalation == "severe": events.append("SEVERE_EXPORT")
         if plan.state == "preserve": events.append("BUDGET_LIMIT")
@@ -402,7 +426,7 @@ class AdaptiveController:
             battery_demand_confidence=round(battery.demand_confidence * 100.0, 1),
             battery_reserve_fraction=round(battery.reserve_fraction * 100.0, 1),
             target_reserve_fraction=round(plan.target_reserve_fraction * 100.0, 1),
-            pv_charge_state=battery.pv_charge_state, planner_reason=plan.reason,
+            pv_charge_state=battery.pv_charge_state, planner_reason=planner_reason,
             calibration_state=battery.calibration_state, calibration_complete=battery.calibration_complete,
             stored_energy_kwh=battery.stored_energy_kwh, usable_capacity_kwh=battery.usable_capacity_kwh,
             capacity_confidence=round(battery.capacity_confidence * 100.0, 1),
@@ -424,4 +448,6 @@ class AdaptiveController:
             full_charge_priority=round(plan.full_charge_priority * 100.0, 1),
             full_charge_opportunity=plan.full_charge_opportunity, chemistry_strategy_state=plan.chemistry_strategy_state,
             days_since_full=None if plan.days_since_full is None else round(plan.days_since_full, 2),
+            day_mode=day.mode, day_mode_reason=day.reason, pv_day_active=day.pv_day_active,
+            passthrough_limit_w=None if passthrough_w is None else round(passthrough_w, 1),
         )

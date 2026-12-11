@@ -219,6 +219,12 @@ class LearningState:
     inverter_full_lock_owned: bool = False
     emergency_reserve_enabled: bool = False  # v0.4.8 Notstrom-Vorsorge (manual switch)
     inverter_full_lock_entity: str = ""
+    # v0.4.9 dev5: Tagesmodus PV-Durchleitung
+    day_mode: str = "normal"
+    day_mode_day: str = ""
+    day_mode_reason: str = "not_decided"
+    passthrough_auto_enabled: bool = True
+    passthrough_switch_owned: bool = False
     battery_energy_charged_total_kwh: float = 0.0
     battery_energy_discharged_total_kwh: float = 0.0
 

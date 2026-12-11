@@ -43,6 +43,17 @@ const T = {
   emergency_already_off: "Notstrom: bereits aus", emergency_manual_on: "Notstrom: von Hand eingeschaltet",
   recovered_wait_for_full: "Erholt – Wechselrichter geht nach neuem FULL wieder an", awaiting_full_after_cutoff: "Wartet auf neues FULL nach Notabschaltung",
   recovered_manual_reenable_if_needed: "Erholt – Wechselrichter ggf. manuell einschalten",
+  normal: "Normal", pv_passthrough: "PV-Durchleitung", pv_passthrough_day: "PV-Durchleitung (Akku bleibt voll)", not_decided: "Noch nicht entschieden",
+  auto_off: "Automatik aus", calibration: "Kalibrierung", emergency_reserve_priority: "Notstrom-Vorsorge hat Vorrang",
+  cutoff_wait_for_full: "Wartet auf FULL nach Notabschaltung", full_lock_priority: "FULL-Sperre hat Vorrang",
+  estimate_uncertain: "Ladezustand unsicher", reserve_not_full: "Reserve nicht über 90 %", forecast_sufficient: "Prognose reicht zum Nachladen",
+  full_and_weak_forecast: "Akku voll, Prognose schwach", full_no_forecast: "Akku voll, keine Prognose",
+  lock_priority: "Sperre/Schutz hat Vorrang", pt_turn_off_pending: "Durchleitung: Abschaltung läuft", pt_turn_off_sent: "Durchleitung: Abschaltbefehl gesendet",
+  pt_turn_off_retry: "Durchleitung: Abschaltung wird wiederholt", pt_turn_off_unconfirmed: "Durchleitung: Abschaltung nicht bestätigt",
+  pt_turn_off_failed: "Durchleitung: Abschaltbefehl fehlgeschlagen", pt_turn_off_confirmed: "Durchleitung: für die Nacht aus",
+  pt_manual_on: "Durchleitung: von Hand eingeschaltet", pt_on_confirmed: "Durchleitung: wieder an", pt_turn_on_sent: "Durchleitung: Einschaltbefehl gesendet",
+  pt_turn_on_pending: "Durchleitung: Einschalten läuft", pt_turn_on_failed: "Durchleitung: Einschalten fehlgeschlagen",
+  pt_off_night: "Durchleitung: nachts aus", pt_active: "Durchleitung aktiv", pt_off_not_owned: "Durchleitung: Wechselrichter aus (von Hand)", pt_idle: "Normalbetrieb",
 };
 const SENSOR_NAMES = { battery_voltage: "Batteriespannung", battery_current: "Batteriestrom", grid: "Netzleistung", inverter_output: "Inverter-Ausgang" };
 const pretty = (s) => { s = String(s).replace(/_/g, " ").trim(); return s ? s[0].toUpperCase() + s.slice(1) : s; };
@@ -81,7 +92,7 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
     lowStatus:"sensor.adaptive_solar_controller_low_recovery_status",lowStep:"sensor.adaptive_solar_controller_low_recovery_step",lowRuns:"sensor.adaptive_solar_controller_low_recovery_successful_runs",
     historyDays:"sensor.adaptive_solar_controller_seasonal_history_days",
     battery:E.battery,current:E.current,pv:E.pv,events:"sensor.adaptive_solar_controller_asc_event_marker",flight:"sensor.adaptive_solar_controller_flight_recorder_file",
-    switchStatus:"sensor.adaptive_solar_controller_inverter_switch_status",emergency:"switch.adaptive_solar_controller_emergency_power_reserve",resetFull:"button.adaptive_solar_controller_reset_learned_full_charge_voltage",fullVoltage:"sensor.adaptive_solar_controller_learned_full_charge_voltage",
+    switchStatus:"sensor.adaptive_solar_controller_inverter_switch_status",emergency:"switch.adaptive_solar_controller_emergency_power_reserve",ptAuto:"switch.adaptive_solar_controller_pv_passthrough_automatic",dayMode:"sensor.adaptive_solar_controller_day_mode",dayModeReason:"sensor.adaptive_solar_controller_day_mode_reason",ptLimit:"sensor.adaptive_solar_controller_pv_passthrough_limit",ptSwitch:"sensor.adaptive_solar_controller_pv_passthrough_switch_status",resetFull:"button.adaptive_solar_controller_reset_learned_full_charge_voltage",fullVoltage:"sensor.adaptive_solar_controller_learned_full_charge_voltage",
     passiveWeight:"sensor.adaptive_solar_controller_passive_pv_active_weight",passiveFactor:"sensor.adaptive_solar_controller_passive_pv_learn_factor",
     passiveErr:"sensor.adaptive_solar_controller_passive_pv_error",seasonalErr:"sensor.adaptive_solar_controller_seasonal_pv_error",blendTomorrow:"sensor.adaptive_solar_controller_blended_pv_expectation_tomorrow",
     backupOut:"sensor.adaptive_solar_controller_backup_inverter_output",load:"sensor.adaptive_solar_controller_estimated_house_load",predLoad:"sensor.adaptive_solar_controller_predicted_load"
@@ -384,14 +395,16 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
   }
 
   tabControl() {
-    const c = this.cfg, mode = String(this.raw(c.mode)), chem = String(this.raw(c.chem)), rec = this.raw(c.recorder) === "on", cal = this.raw(c.calibration) === "on", emg = this.raw(c.emergency) === "on";
+    const c = this.cfg, mode = String(this.raw(c.mode)), chem = String(this.raw(c.chem)), rec = this.raw(c.recorder) === "on", cal = this.raw(c.calibration) === "on", emg = this.raw(c.emergency) === "on", pta = this.raw(c.ptAuto) === "on";
     const ctrl = this.card("Regelung", `
       <div class="lbl">Modus</div>${this.seg([["off", "Aus"], ["monitor", "Monitor"], ["adaptive", "Adaptiv"], ["predictive", "Prädiktiv"]], mode, "data-m")}
       <div class="lbl">Batteriechemie</div>${this.seg([["lead_acid", "Blei-Säure"], ["lifepo4", "LiFePO₄"]], chem, "data-c")}
       <div class="sep"></div>
       ${this.tog("Flight Recorder", "Protokolliert jeden Zyklus als CSV", c.recorder, rec)}
       ${this.tog("Batterie-Kalibrierung", cal ? "Läuft – Regelung ist eingeschränkt" : "Aus", c.calibration, cal, true)}
-      ${this.tog("Notstrom-Vorsorge", emg ? "Wechselrichter bleibt aus, Akku wird per PV voll gehalten" : "Aus – z. B. vor Sturm oder erwartetem Stromausfall einschalten", c.emergency, emg, true)}`, { icon: "🎛️", cls: cal ? "warncard" : "" });
+      ${this.tog("Notstrom-Vorsorge", emg ? "Wechselrichter bleibt aus, Akku wird per PV voll gehalten" : "Aus – z. B. vor Sturm oder erwartetem Stromausfall einschalten", c.emergency, emg, true)}
+      ${this.tog("PV-Durchleitung automatisch", pta ? "Planer entscheidet morgens: Akku > 90 % und schwache Prognose → Ausgang nur aus PV, Akku bleibt voll" : "Aus – Planer arbeitet immer normal", c.ptAuto, pta)}
+      ${this.rowT("Tagesmodus", c.dayMode)}${this.rowT("Grund", c.dayModeReason)}${this.row("Durchleitungs-Grenze", c.ptLimit, 0, "W")}${this.rowT("Schalter (Durchleitung)", c.ptSwitch)}`, { icon: "🎛️", cls: cal ? "warncard" : "" });
     const fast = this.card("Fast Grid Controller", `
       ${this.row("Netz", c.grid, 0, "W")}${this.row("Zielwert (Helper)", c.target, 0, "W")}${this.row("Empfehlung", c.recommended, 0, "W")}${this.row("Angewendet", c.applied, 0, "W")}${this.row("PV aktuell", c.pv, 0, "W")}
       <div class="sep"></div>${this.rowT("Status", c.state, { ok: "Regelung läuft" })}${this.rowT("Blockiergrund", c.reason)}`, { icon: "⚡" });
@@ -435,6 +448,7 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
         <span class="pill acc">${this.esc(this.lab(c.chem))}</span>
         <span class="pill ${alarm ? "bad" : pend ? "warn" : "ok"}">🛡️ ${alarm || pend ? this.esc(this.lab(c.cutoffStatus)) : "Schutz bereit"}</span>
         ${this.raw(c.emergency) === "on" ? `<span class="pill warn">🔋 Notstrom-Vorsorge aktiv</span>` : ""}
+        ${this.raw(c.dayMode) === "pv_passthrough" ? `<span class="pill acc">☀️ PV-Durchleitung heute</span>` : ""}
         <span class="pill mute">Letzte Vollladung vor <b>${this.val(c.daysFull, 1, "")}</b> Tagen</span>
       </div>
       <p class="now">${this.narrative()}</p>

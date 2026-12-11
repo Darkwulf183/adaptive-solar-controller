@@ -16,6 +16,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         FlightRecorderSwitch(c, entry),
         BatteryCalibrationSwitch(c, entry),
         EmergencyReserveSwitch(c, entry),
+        PassthroughAutoSwitch(c, entry),
     ])
 
 
@@ -65,3 +66,13 @@ class EmergencyReserveSwitch(_BaseSwitch):
     def is_on(self): return self.coordinator.controller.state.emergency_reserve_enabled
     async def async_turn_on(self, **kwargs): await self.coordinator.async_set_emergency_reserve(True); self.async_write_ha_state()
     async def async_turn_off(self, **kwargs): await self.coordinator.async_set_emergency_reserve(False); self.async_write_ha_state()
+
+
+class PassthroughAutoSwitch(_BaseSwitch):
+    """Tagesmodus PV-Durchleitung: Planer darf morgens entscheiden (Standard an)."""
+    _attr_name = "PV passthrough automatic"; _attr_icon = "mdi:solar-power-variant"
+    def __init__(self, coordinator, entry): super().__init__(coordinator, entry, "passthrough_auto")
+    @property
+    def is_on(self): return self.coordinator.controller.state.passthrough_auto_enabled
+    async def async_turn_on(self, **kwargs): await self.coordinator.async_set_passthrough_auto(True); self.async_write_ha_state()
+    async def async_turn_off(self, **kwargs): await self.coordinator.async_set_passthrough_auto(False); self.async_write_ha_state()
