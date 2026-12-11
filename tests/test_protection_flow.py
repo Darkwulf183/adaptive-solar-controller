@@ -620,6 +620,68 @@ class ExtraSwitchFlow(unittest.TestCase):
         self.assertEqual(out["main_switch_status"], "not_configured")
 
 
+class _FakeEstimate:
+    reserve_fraction = 0.42; stored_energy_kwh = 4.0; measurement_quality = "synced"
+    energy_state_confidence = 0.8; pv_charge_state = "charging"; full_charge_voltage_v = 29.4
+    events = ("FULL_ANCHOR",)
+
+
+class _FakeBattery:
+    def __init__(self): self.calls = []
+    def observe(self, **kw):
+        self.calls.append(kw); return _FakeEstimate()
+
+
+class _FakeRecorder:
+    path = "/tmp/x.csv"
+    def __init__(self): self.rows = []
+    async def async_append(self, row): self.rows.append(row)
+
+
+class PausedBatteryObservation(unittest.TestCase):
+    """dev7: Freigabe (Shelly) aus -> Regelung pausiert, Energiebilanz/FULL-Erkennung laufen weiter."""
+    def make(self, release="off"):
+        c = make("off")
+        c.cfg.update({"battery_voltage_sensor": "sensor.v", "battery_current_sensor": "sensor.a",
+                      "grid_sensor": "sensor.g", "inverter_output_sensor": "sensor.inv", "pv_sensor": "sensor.pv",
+                      "target_helper": "input_number.t", "battery_low_helper": "input_number.low",
+                      "absorption_voltage_v": 29.4, "absorption_tolerance_v": 0.4, "absorption_minutes": 120.0})
+        for e, v in (("sensor.v", "27.1"), ("sensor.a", "6.5"), ("sensor.g", "300"), ("sensor.pv", "180"),
+                     ("sensor.inv", "unavailable"), ("switch.input_solar", release)):
+            c.hass.set(e, v)
+        c.controller.battery = _FakeBattery()
+        c.controller.reset_transient = lambda: None
+        c.controller.mode = "adaptive"
+        c.controller.state.flight_recorder_enabled = True
+        c.recorder = _FakeRecorder()
+        c._cycles_since_save = 0; c._solar_was_enabled = True; c._warmup_pending = False
+        c._last_pause_record = -1e9; c._last_cutoff_status = "ok"
+        c._last_credit_v = None; c._last_relaxed_v = None
+        return c
+
+    def test_estimator_runs_while_release_off(self):
+        c = self.make()
+        data = run(c._async_update_data())
+        self.assertEqual(data["status"], "paused")
+        self.assertEqual(len(c.controller.battery.calls), 1)
+        kw = c.controller.battery.calls[0]
+        self.assertEqual((kw["battery_v"], kw["battery_a"], kw["inverter_output_w"]), (27.1, 6.5, 0.0))
+        self.assertEqual(data["battery_reserve_fraction"], 42.0)
+        self.assertEqual(data["measurement_quality"], "synced")
+        row = c.recorder.rows[-1]
+        self.assertTrue(row["events"].startswith("PAUSED:solar_release_off"))
+        self.assertIn("FULL_ANCHOR", row["events"])
+        self.assertEqual(row["battery_reserve"], 42.0)
+        # Regelung pausiert: kein Zielwert, kein Schalter
+        self.assertEqual([x for x in c.hass.calls if x[0] in ("input_number", "switch")], [])
+
+    def test_invalid_battery_sensor_skips_estimator(self):
+        c = self.make()
+        c.hass.set("sensor.v", "unavailable")
+        run(c._async_update_data())
+        self.assertEqual(c.controller.battery.calls, [])
+
+
 class PassthroughSwitchFlow(unittest.TestCase):
     """PV-Durchleitung: nachts aus, morgens an, nur eigene Abschaltung, Hand hat Vorrang."""
     def setUp(self):

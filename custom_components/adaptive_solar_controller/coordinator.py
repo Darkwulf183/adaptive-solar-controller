@@ -1081,9 +1081,42 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             measurement_spread_s=self._measurement_spread_s(),
         )
 
-    async def _paused_record(self, reason: str, warmup: bool = False) -> dict:
+    async def _async_observe_battery_only(self):
+        """dev7: run only the battery estimator (energy balance, FULL/low anchors, capacity) while the
+        regulation is paused because the solar release is off. No target is written, no switch is touched."""
+        critical = self._critical_inputs()
+        if critical["battery_voltage"] is None or critical["battery_current"] is None:
+            return None
+        snap = self._snapshot()   # inverter output unavailable (no supply) reads as 0 W
+        battery = self.controller.battery
+        battery.absorption_voltage_v = float(self.cfg[CONF_ABSORPTION_V])
+        battery.absorption_tolerance_v = float(self.cfg[CONF_ABSORPTION_TOLERANCE_V])
+        battery.absorption_minutes = float(self.cfg[CONF_ABSORPTION_MINUTES])
+        estimate = battery.observe(
+            now=datetime.now().astimezone(), battery_v=snap.battery_v, battery_a=snap.battery_a,
+            battery_w=snap.battery_w, pv_w=snap.pv_w, grid_w=snap.grid_w, inverter_output_w=snap.inverter_output_w,
+            hard_low_v=snap.battery_low_v, calibration_enabled=self.controller.state.battery_calibration_enabled,
+            measurement_spread_s=snap.measurement_spread_s,
+        )
+        self._cycles_since_save += 1
+        if self._cycles_since_save >= 20 or estimate.events:
+            self._cycles_since_save = 0
+            await self.store.async_save(self.controller.state)
+        return estimate
+
+    async def _paused_record(self, reason: str, warmup: bool = False, estimate=None) -> dict:
         """Paused/warm-up cycles used to leave no recorder row. Write a slim one (max. every 60 s)."""
         data = self._paused_data(reason, warmup)
+        est = {}
+        if estimate is not None:
+            est = {"battery_reserve_fraction": round(estimate.reserve_fraction * 100.0, 1),
+                   "stored_energy_kwh": estimate.stored_energy_kwh if estimate.stored_energy_kwh >= 0 else None,
+                   "measurement_quality": estimate.measurement_quality,
+                   "energy_state_confidence": estimate.energy_state_confidence,
+                   "pv_charge_state": estimate.pv_charge_state,
+                   "learned_full_charge_voltage_v": estimate.full_charge_voltage_v,
+                   "events": ",".join(estimate.events)}
+            data.update(est)
         state = self.controller.state if self.controller else None
         if state is not None and state.flight_recorder_enabled and time.monotonic() - self._last_pause_record >= 60.0:
             self._last_pause_record = time.monotonic()
@@ -1092,7 +1125,11 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             sw = self._state(switch_entity) if switch_entity else None
             await self.recorder.async_append({
                 "timestamp": datetime.now().astimezone().isoformat(),
-                "events": "PAUSED:" + reason.replace("|", "/"),
+                "events": "|".join(["PAUSED:" + reason.replace("|", "/"), *(estimate.events if estimate is not None else ())]),
+                "battery_reserve": est.get("battery_reserve_fraction"), "stored_energy_kwh": est.get("stored_energy_kwh"),
+                "measurement_quality": est.get("measurement_quality"),
+                "absorption_status": self.controller.state.absorption_status,
+                "absorption_elapsed_min": round(self.controller.state.absorption_seconds / 60.0, 1),
                 "blocked_reason": reason,
                 "hard_cutoff_voltage_v": state.hard_cutoff_voltage_v,
                 "hard_cutoff_status": self._last_cutoff_status,
@@ -1153,7 +1190,10 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
         if not solar_enabled:
             if self._solar_was_enabled: self.controller.reset_transient()
             self._solar_was_enabled=False; self._warmup_pending=True
-            return await self._paused_record(release_error or "solar_release_off")
+            # dev7: the battery keeps charging from PV while the inverters are off (main switch/Shelly).
+            # Energy balance, FULL detection and anchors keep running; only the regulation pauses.
+            estimate = await self._async_observe_battery_only()
+            return await self._paused_record(release_error or "solar_release_off", estimate=estimate)
         missing = [k for k, v in critical.items() if v is None]
         if missing:
             self.controller.reset_transient()

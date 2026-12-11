@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.9 dev7 (Teststand, nicht veröffentlicht)
+
+- **Energiebilanz läuft weiter, wenn die Solar-Freigabe aus ist:** Bisher ruhte bei ausgeschalteter Freigabe (z. B. Shelly-Hauptschalter, der
+  auch als Freigabe eingetragen ist) alles. Der Akku lädt in der Zeit aber weiter per PV. Jetzt laufen Batterie-Schätzer, Energiebilanz,
+  FULL-Erkennung (Absorptionszeit, FULL-Anker), Niedrig-Anker und Kapazität weiter, nur die Regelung pausiert (kein Zielwert, kein Schalten
+  durch Planer/Sperren). Gilt für jedes Ausschalten der Freigabe, ob durch ASC (Notabschaltung) oder von Hand, denn die Batterie verhält sich
+  in beiden Fällen gleich. Ein nicht erreichbarer Wechselrichter-Ausgang zählt dabei als 0 W. Ungültige Batteriesensoren: kein Schritt.
+- Recorder: Die Pausenzeilen (alle 60 s) enthalten jetzt zusätzlich `battery_reserve`, `stored_energy_kwh`, `measurement_quality`,
+  `absorption_status`, `absorption_elapsed_min` und Batterie-Ereignisse in `events` (Zeile beginnt weiter mit `PAUSED:`). Panel/Sensoren
+  zeigen Reserve und Messqualität auch in der Pause. Keine neuen Spalten.
+
 ## 0.4.9 dev6 (Teststand, nicht veröffentlicht)
 
 - **Backup-Wechselrichter (EZ1) wird mitgeschaltet:** Neues optionales Feld *Backup-Wechselrichter-Schalter*. Notabschaltung, FULL-Sperre und
