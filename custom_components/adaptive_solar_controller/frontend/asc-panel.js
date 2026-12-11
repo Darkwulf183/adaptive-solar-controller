@@ -104,7 +104,7 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
     inverterMax:"number.adaptive_solar_controller_inverter_max_power",lowMode:"select.adaptive_solar_controller_low_recovery_calibration_mode",
     lowStatus:"sensor.adaptive_solar_controller_low_recovery_status",lowStep:"sensor.adaptive_solar_controller_low_recovery_step",lowRuns:"sensor.adaptive_solar_controller_low_recovery_successful_runs",
     historyDays:"sensor.adaptive_solar_controller_seasonal_history_days",
-    battery:E.battery,current:E.current,pv:E.pv,events:"sensor.adaptive_solar_controller_asc_event_marker",flight:"sensor.adaptive_solar_controller_flight_recorder_file",
+    battery:E.battery,current:E.current,pv:E.pv,invSw:E.invSwitch,ez1Sw:E.ez1Switch,mainSw:E.mainSwitch,events:"sensor.adaptive_solar_controller_asc_event_marker",flight:"sensor.adaptive_solar_controller_flight_recorder_file",
     switchStatus:"sensor.adaptive_solar_controller_inverter_switch_status",emergency:"switch.adaptive_solar_controller_emergency_power_reserve",ptAuto:"switch.adaptive_solar_controller_pv_passthrough_automatic",dayMode:"sensor.adaptive_solar_controller_day_mode",dayModeReason:"sensor.adaptive_solar_controller_day_mode_reason",ptLimit:"sensor.adaptive_solar_controller_pv_passthrough_limit",ptSwitch:"sensor.adaptive_solar_controller_pv_passthrough_switch_status",backupSwitch:"sensor.adaptive_solar_controller_backup_inverter_switch_status",mainSwitch:"sensor.adaptive_solar_controller_main_switch_status",mainReason:"sensor.adaptive_solar_controller_main_switch_reason",outages:"sensor.adaptive_solar_controller_inverter_switch_outages_72h",resetFull:"button.adaptive_solar_controller_reset_learned_full_charge_voltage",fullVoltage:"sensor.adaptive_solar_controller_learned_full_charge_voltage",
     passiveWeight:"sensor.adaptive_solar_controller_passive_pv_active_weight",passiveFactor:"sensor.adaptive_solar_controller_passive_pv_learn_factor",
     passiveErr:"sensor.adaptive_solar_controller_passive_pv_error",seasonalErr:"sensor.adaptive_solar_controller_seasonal_pv_error",blendTomorrow:"sensor.adaptive_solar_controller_blended_pv_expectation_tomorrow",
@@ -234,6 +234,29 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
   }
   tog(label, desc, id, on, warn = false) {
     return `<button class="tog ${on ? "on" : ""} ${warn && on ? "warnon" : ""}" data-t="${id}" role="switch" aria-checked="${on}"><span>${label}<small>${desc}</small></span><i class="sw"></i></button>`;
+  }
+  hwTog(label, id, statusId) {
+    const r = this.raw(id), on = r === "on", known = r === "on" || r === "off";
+    const state = on ? "an" : r === "off" ? "aus" : "nicht erreichbar";
+    return `<button class="tog ${on ? "on" : ""}" data-hw="${id}" role="switch" aria-checked="${on}"><span>${label}<small>${state} · ASC: ${this.esc(this.lab(statusId))}${known ? "" : " · Schalten evtl. ohne Wirkung"}</small></span><i class="sw"></i></button>`;
+  }
+  _protectionReason() {
+    const c = this.cfg, cs = String(this.raw(c.cutoffStatus) ?? "ok"), sw = String(this.raw(c.switchStatus) ?? "");
+    if (!["ok", "unknown", "unavailable"].includes(cs) && !cs.startsWith("recovered")) return "Notabschaltung aktiv: " + this.lab(c.cutoffStatus);
+    if (this.raw(c.emergency) === "on") return "Notstrom-Vorsorge ist an";
+    if (/^(locked_off|turn_off_|awaiting_|recovered_wait|reassert_)/.test(sw)) return "Sperre aktiv: " + this.lab(c.switchStatus);
+    for (const id of [c.backupSwitch, c.mainSwitch]) { if (/_(held_off|off_sent|off_retry|off_pending|off_confirmed)$/.test(String(this.raw(id) ?? ""))) return this.lab(id); }
+    return "";
+  }
+  async hwToggle(id) {
+    const c = this.cfg, turnOn = this.raw(id) !== "on";
+    if (turnOn) {
+      const why = this._protectionReason();
+      let msg = why ? `ASC hält die Wechselrichter gerade aus.\n${why}\n\nTrotzdem einschalten? ASC wertet das als Handeingriff und lässt den Schalter an.` : "";
+      if (why && id === c.invSw && String(this.raw(c.cutoffStatus) ?? "ok").startsWith("cutoff")) msg += "\nAchtung: Solange die Notabschaltung verriegelt ist, schaltet ASC den Haupt-Wechselrichter sofort wieder aus.";
+      if (msg && !window.confirm(msg)) return;
+    } else if (id === c.mainSw && !window.confirm("Der Hauptschalter trennt beide Wechselrichter. Ist er zugleich die Solar-Freigabe, pausiert die Regelung (Energiebilanz läuft weiter). Ausschalten?")) return;
+    await this._hass.callService("switch", turnOn ? "turn_on" : "turn_off", { entity_id: id });
   }
   seg(items, current, attr) {
     return `<div class="seg">${items.map(([v, l]) => `<button ${attr}="${v}" class="${current === v ? "active" : ""}">${l}</button>`).join("")}</div>`;
@@ -418,6 +441,11 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
       ${this.tog("Notstrom-Vorsorge", emg ? "Wechselrichter bleibt aus, Akku wird per PV voll gehalten" : "Aus – z. B. vor Sturm oder erwartetem Stromausfall einschalten", c.emergency, emg, true)}
       ${this.tog("PV-Durchleitung automatisch", pta ? "Planer entscheidet morgens: Akku > 90 % und schwache Prognose → Ausgang nur aus PV, Akku bleibt voll" : "Aus – Planer arbeitet immer normal", c.ptAuto, pta)}
       ${this.rowT("Tagesmodus", c.dayMode)}${this.rowT("Grund", c.dayModeReason)}${this.row("Durchleitungs-Grenze", c.ptLimit, 0, "W")}${this.rowT("Schalter (Durchleitung)", c.ptSwitch)}`, { icon: "🎛️", cls: cal ? "warncard" : "" });
+    const hw = [["Haupt-Wechselrichter", c.invSw, c.switchStatus], ["Backup-Wechselrichter (EZ1)", c.ez1Sw, c.backupSwitch], ["Hauptschalter (trennt die Wechselrichter)", c.mainSw, c.mainSwitch]]
+      .filter(([, id]) => id).map(([l, id, st]) => this.hwTog(l, id, st)).join("");
+    const manual = this.card("Wechselrichter von Hand schalten", hw ? `${hw}
+      <p class="hint">ASC erkennt Schalten von Hand und respektiert es. Was ASC selbst ausgeschaltet hat, schaltet es nur wieder ein, wenn du nicht eingegriffen hast.</p>`
+      : `<p class="hint">Keine Schalter konfiguriert (Integration → Optionen).</p>`, { icon: "🔌" });
     const fast = this.card("Fast Grid Controller", `
       ${this.row("Netz", c.grid, 0, "W")}${this.row("Zielwert (Helper)", c.target, 0, "W")}${this.row("Empfehlung", c.recommended, 0, "W")}${this.row("Angewendet", c.applied, 0, "W")}${this.row("PV aktuell", c.pv, 0, "W")}
       <div class="sep"></div>${this.rowT("Status", c.state, { ok: "Regelung läuft" })}${this.rowT("Blockiergrund", c.reason)}`, { icon: "⚡" });
@@ -439,7 +467,7 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
       <div class="btns"><button id="rec-refresh">Liste laden</button></div>
       ${files && files.length ? files.slice(0, 20).map((f) => `<div class="row"><span>${this.esc(f.name.replace(/^ASC_v[^_]+_FlightRecorder_/, "").replace(/\.csv$/, ""))} · ${(f.size / 1048576).toFixed(1)} MB</span><b><button data-rec="${this.esc(f.name)}">Herunterladen</button></b></div>`).join("") : ""}
       <p id="rec-status" class="hint">${this.esc(this._recStatus || (files ? (files.length ? "" : "Keine Dateien gefunden.") : "Mit „Liste laden“ die vorhandenen Dateien anzeigen."))}</p>`, { icon: "✈️", cls: "wide" });
-    return `<div class="cols">${ctrl}${fast}${diag}${fullCard}${recCard}${csv}</div>`;
+    return `<div class="cols">${ctrl}${manual}${fast}${diag}${fullCard}${recCard}${csv}</div>`;
   }
 
   /* ---------- Render ---------- */
@@ -531,12 +559,13 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
   }
 
   _onClick(e) {
-    const t = e.target.closest("[data-e],[data-m],[data-c],[data-t],[data-tab],[data-rec],.back,#pv-csv-preview,#pv-csv-commit,#rec-refresh,#full-reset");
+    const t = e.target.closest("[data-e],[data-m],[data-c],[data-t],[data-hw],[data-tab],[data-rec],.back,#pv-csv-preview,#pv-csv-commit,#rec-refresh,#full-reset");
     if (!t) return;
     if (t.dataset.tab) { this._tab = t.dataset.tab; this._tabChanged = true; this._sig = null; this.render(); }
     else if (t.dataset.m) this.mode(t.dataset.m);
     else if (t.dataset.c) this.chem(t.dataset.c);
     else if (t.dataset.t) this.toggle(t.dataset.t);
+    else if (t.dataset.hw) this.hwToggle(t.dataset.hw);
     else if (t.classList.contains("back")) { if (window.history.length > 1) window.history.back(); else window.location.href = "/"; }
     else if (t.dataset.rec) this.recDownload(t.dataset.rec);
     else if (t.id === "rec-refresh") this.recList();

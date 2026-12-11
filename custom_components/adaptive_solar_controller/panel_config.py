@@ -10,6 +10,10 @@ PANEL_SOURCES = {
     "battery": "battery_voltage_sensor",
     "current": "battery_current_sensor",
     "pv": "pv_sensor",
+    # dev8: switches for manual switching in the Steuerung tab
+    "invSwitch": "inverter_power_switch",
+    "ez1Switch": "backup_inverter_switch",
+    "mainSwitch": "main_switch",
 }
 
 

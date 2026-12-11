@@ -50,12 +50,21 @@ class PanelConfigTests(unittest.TestCase):
         cfg = {"grid_sensor": "sensor.my_grid", "target_helper": "input_number.t", "battery_voltage_sensor": "sensor.v",
                "battery_current_sensor": "sensor.a", "pv_sensor": "sensor.pv"}
         self.assertEqual(pc.panel_entities(cfg), {"grid": "sensor.my_grid", "target": "input_number.t",
-                                                  "battery": "sensor.v", "current": "sensor.a", "pv": "sensor.pv"})
+                                                  "battery": "sensor.v", "current": "sensor.a", "pv": "sensor.pv",
+                                                  "invSwitch": "", "ez1Switch": "", "mainSwitch": ""})
 
     def test_missing_values_become_empty_strings(self):
         out = pc.panel_entities({"grid_sensor": None})
         self.assertTrue(all(v == "" for v in out.values()))
-        self.assertEqual(set(out), {"grid", "target", "battery", "current", "pv"})
+        self.assertEqual(set(out), {"grid", "target", "battery", "current", "pv", "invSwitch", "ez1Switch", "mainSwitch"})
+
+    def test_switches_for_manual_switching_come_from_the_config(self):
+        out = pc.panel_entities({"inverter_power_switch": "switch.a", "backup_inverter_switch": "switch.b", "main_switch": "switch.c"})
+        self.assertEqual((out["invSwitch"], out["ez1Switch"], out["mainSwitch"]), ("switch.a", "switch.b", "switch.c"))
+
+    def test_control_tab_has_manual_switch_card_with_warning(self):
+        for needle in ("Wechselrichter von Hand schalten", "data-hw", "window.confirm", "E.invSwitch", "E.ez1Switch", "E.mainSwitch"):
+            self.assertIn(needle, JS)
 
 
 if __name__ == "__main__":

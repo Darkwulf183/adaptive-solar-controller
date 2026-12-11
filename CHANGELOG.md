@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.9 dev8 (Teststand, nicht veröffentlicht)
+
+- **Wechselrichter von Hand schalten (Panel, Reiter Steuerung):** Neue Karte mit Schaltern für Haupt-Wechselrichter, Backup-Wechselrichter (EZ1)
+  und Hauptschalter, jeweils mit Ist-Zustand (an/aus/nicht erreichbar) und dem, was ASC gerade mit dem Schalter macht. Die Schalter kommen aus
+  der Konfiguration (Panel-Konfiguration liefert jetzt auch `inverter_power_switch`, `backup_inverter_switch`, `main_switch`); nicht
+  konfigurierte werden ausgeblendet.
+- **Rückfrage vor dem Einschalten,** wenn ASC die Wechselrichter gerade aus hält (Notabschaltung, FULL-Sperre, Warten auf FULL,
+  Notstrom-Vorsorge, EZ1/Hauptschalter von ASC aus). Bei verriegelter Notabschaltung zusätzlich der Hinweis, dass ASC den Haupt-WR sofort
+  wieder ausschaltet (unverändert). Rückfrage auch vor dem Ausschalten des Hauptschalters (Regelung pausiert, Energiebilanz läuft weiter).
+- Keine Änderung an der Schutzlogik: Schalten im Panel ist für ASC dasselbe wie Schalten in HA und wird wie bisher als Handeingriff
+  erkannt (Besitzmarke wird abgegeben, ASC schaltet den Schalter danach nicht von selbst wieder ein).
+
 ## 0.4.9 dev7 (Teststand, nicht veröffentlicht)
 
 - **Energiebilanz läuft weiter, wenn die Solar-Freigabe aus ist:** Bisher ruhte bei ausgeschalteter Freigabe (z. B. Shelly-Hauptschalter, der
