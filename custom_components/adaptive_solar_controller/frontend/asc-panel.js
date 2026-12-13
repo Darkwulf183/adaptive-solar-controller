@@ -108,6 +108,9 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
     switchStatus:"sensor.adaptive_solar_controller_inverter_switch_status",emergency:"switch.adaptive_solar_controller_emergency_power_reserve",ptAuto:"switch.adaptive_solar_controller_pv_passthrough_automatic",dayMode:"sensor.adaptive_solar_controller_day_mode",dayModeReason:"sensor.adaptive_solar_controller_day_mode_reason",ptLimit:"sensor.adaptive_solar_controller_pv_passthrough_limit",ptSwitch:"sensor.adaptive_solar_controller_pv_passthrough_switch_status",backupSwitch:"sensor.adaptive_solar_controller_backup_inverter_switch_status",mainSwitch:"sensor.adaptive_solar_controller_main_switch_status",mainReason:"sensor.adaptive_solar_controller_main_switch_reason",outages:"sensor.adaptive_solar_controller_inverter_switch_outages_72h",resetFull:"button.adaptive_solar_controller_reset_learned_full_charge_voltage",fullVoltage:"sensor.adaptive_solar_controller_learned_full_charge_voltage",
     passiveWeight:"sensor.adaptive_solar_controller_passive_pv_active_weight",passiveFactor:"sensor.adaptive_solar_controller_passive_pv_learn_factor",
     passiveErr:"sensor.adaptive_solar_controller_passive_pv_error",seasonalErr:"sensor.adaptive_solar_controller_seasonal_pv_error",blendTomorrow:"sensor.adaptive_solar_controller_blended_pv_expectation_tomorrow",
+    restFull:"sensor.adaptive_solar_controller_rest_voltage_curve_full",restEmpty:"sensor.adaptive_solar_controller_rest_voltage_curve_empty",restSrc:"sensor.adaptive_solar_controller_rest_voltage_curve_source",
+    restPhase:"sensor.adaptive_solar_controller_current_rest_phase",restAlign:"sensor.adaptive_solar_controller_last_rest_alignment",restAlignBefore:"sensor.adaptive_solar_controller_last_rest_alignment_before",
+    restAlignV:"sensor.adaptive_solar_controller_last_rest_alignment_voltage",restAlignH:"sensor.adaptive_solar_controller_last_rest_alignment_rest_duration",restAlignT:"sensor.adaptive_solar_controller_last_rest_alignment_time",
     backupOut:"sensor.adaptive_solar_controller_backup_inverter_output",load:"sensor.adaptive_solar_controller_estimated_house_load",predLoad:"sensor.adaptive_solar_controller_predicted_load"
   }; }
   get ids() { return this._ids || (this._ids = Object.values(this.cfg)); }
@@ -374,6 +377,12 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
     return `<div class="cols">${planner}${horizon}${pv}${demand}${chem}</div>`;
   }
 
+  restSrcLabel(v) {
+    if (!v || ["unknown", "unavailable"].includes(v)) return "—";
+    if (v === "lifepo4") return "LiFePO₄ – kein Spannungsabgleich";
+    const m = { type: "Startwert Akkutyp", learned: "gelernt", manual: "eigener Wert" };
+    return String(v).split("/").map((x) => m[x] || x).join(" / ");
+  }
   tabBattery() {
     const c = this.cfg, st = this.num(c.stored), cap = this.num(c.capacity), A = this.num(c.current), V = this.num(c.battery);
     const el = this.num(c.absorptionElapsed), req = this.num(c.absorptionRequired);
@@ -403,7 +412,14 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
       <div class="sep"></div>
       ${this.row("Passives Modell: Gewicht", c.passiveWeight, 1, "%")}${this.row("Lernfaktor (0–1)", c.passiveFactor, 2, "")}${this.row("Fehler passiv (Ø)", c.passiveErr, 2, "kWh")}${this.row("Fehler Saison (Ø)", c.seasonalErr, 2, "kWh")}${this.row("Gemischte Erwartung morgen", c.blendTomorrow, 2, "kWh")}
       <p class="hint">Historische Tage sind importierte Datenpunkte, kein Beweis für eine abgeschlossene Lernphase. Das Gewicht des passiven Modells steigt über 72 h an (max. 70 %) und wird jeden Abend am echten PV-Ertrag nachgelernt. Nur Anzeige: Der Planer nutzt es noch nicht.</p>`, { icon: "📅" });
-    return `<div class="cols">${store}${learn}${env}${full}${low}${season}</div>`;
+    const restT = this.raw(c.restAlignT), restWhen = restT && !["unknown", "unavailable"].includes(restT) ? new Date(restT).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "noch keiner";
+    const rest = this.card("Ruhespannung · Kennlinie", `
+      ${this.row("Voll (Ruhe)", c.restFull, 2, "V")}${this.row("Leer (Ruhe)", c.restEmpty, 2, "V")}<div class="row click" data-e="${c.restSrc}"><span>Quelle voll / leer</span><b>${this.esc(this.restSrcLabel(this.raw(c.restSrc)))}</b></div>
+      <div class="sep"></div>${this.row("Aktuelle Ruhephase", c.restPhase, 1, "h")}
+      <div class="row"><span>Letzter Abgleich</span><b>${this.esc(restWhen)}</b></div>
+      ${this.row("Ruhespannung dabei", c.restAlignV, 2, "V")}${this.row("Ruhedauer dabei", c.restAlignH, 1, "h")}${this.row("Stand vorher", c.restAlignBefore, 1, "%")}${this.row("Stand nachher", c.restAlign, 1, "%")}
+      <p class="hint">Die kWh-Zählung bleibt die Grundlage. Abgeglichen wird nur in echter Ruhe (unter 0,3 A; nach Ladung ab 4 h, voll ab 8 h; nach Entladung ab 1 h, voll ab 3 h), meist morgens. Voll lernt ASC aus der Ruhe nach FULL, leer aus der Ruhe nach einer Abschaltung. Akkutyp und eigene Werte: Integration → Optionen.</p>`, { icon: "📉" });
+    return `<div class="cols">${store}${rest}${learn}${env}${full}${low}${season}</div>`;
   }
 
   tabSafety() {

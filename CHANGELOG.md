@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.4.9 dev9 (Teststand, nicht veröffentlicht)
+
+- **Ruhespannungs-Kennlinie statt Gerade:** Der Akkustand (Blei) wird nicht mehr 10 Minuten nach Ladeende auf die Gerade
+  22,8 V = 0 % bis 25,33 V = 100 % gezogen. Diese Gerade nahm die Abschaltspannung unter Last als Nullpunkt und die Spannung kurz nach FULL
+  (mit Oberflächenladung) als Vollpunkt. Folge war z. B. am 12.12. ein Sprung von 59 auf 75 % nach PV-Ende, der nachts wieder auf 51 % fiel,
+  obwohl der Shunt nur 46 Wh (rund 3 W) zählte.
+- **Die kWh-Zählung bleibt die Grundlage.** Abgeglichen wird nur in echter Ruhe (unter 0,3 A): nach einer Ladung ab 4 h, voll gewichtet ab 8 h,
+  nach einer Entladung ab 1 h, voll ab 3 h. Der Abgleich passiert einmal am Ende der Ruhephase mit der letzten Ruhespannung (meist morgens,
+  wenn die PV-Ladung beginnt), bei sehr langer Ruhe spätestens nach 24 h.
+- **Neue Optionen:** Blei-Akkutyp (Nass/PzS, AGM, Gel), Zellenzahl (24 V = 12), optional eigene Ruhespannung VOLL und LEER (0 = automatisch).
+  Startwerte je Typ in V/Zelle: PzS 2,125/1,970, AGM 2,145/1,965, Gel 2,140/1,975. Dazwischen linear (Säuredichte).
+  LiFePO4 bleibt in der Auswahl *Battery chemistry* und hat keinen Spannungsabgleich mehr, nur Zählung und FULL-Anker.
+- **ASC lernt die Kennlinie:** VOLL aus der ersten vollen Ruhephase nach einem FULL (gezählte Entladung seitdem wird herausgerechnet),
+  LEER aus der vollen Ruhephase nach einer Notabschaltung oder einem bestätigten LOW-Anker (seitdem geladene Energie wird herausgerechnet).
+  Die erste Messung ersetzt den Startwert, danach höchstens 0,1 V pro Schritt. Eigene Werte werden nie überschrieben.
+- Unter Last (nur nahe LOW, wo die Rebound-Kurve gemessen ist) gibt es eine schwache Schätzung: Spannung + gelernter Einbruch − 0,2 V,
+  höchstens 0,05 % der Kapazität pro Messung. Schutzabschaltung, Drosselung und LOW-Anker nutzen die Rebound-Kurve unverändert.
+- Der Startwert der Energiebilanz (ohne Anker) kommt ebenfalls aus der Kennlinie. Die gelernte Übergangsspannung (25,33 V) bleibt nur als Info.
+- Panel (Batterie & Lernen): neue Karte *Ruhespannung · Kennlinie* (Punkte, Quelle, aktuelle Ruhephase, letzter Abgleich mit Zeit, Volt,
+  Ruhedauer, vorher/nachher). Neue Sensoren `rest_voltage_curve_*`, `current_rest_phase`, `last_rest_alignment*`.
+  Recorder: neue Spalten `rest_full_v`, `rest_empty_v`, `rest_curve_source`, `rest_phase_h`, `rest_align_time`, `rest_align_v`,
+  `rest_align_hours`, `rest_align_before_pct`, `rest_align_pct` (Tagesdatei wird beim Update als `_old` gesichert). Ereignisse
+  `REST_ALIGNED`, `REST_FULL_LEARNED`, `REST_EMPTY_LEARNED`.
+
 ## 0.4.9 dev8 (Teststand, nicht veröffentlicht)
 
 - **Wechselrichter von Hand schalten (Panel, Reiter Steuerung):** Neue Karte mit Schaltern für Haupt-Wechselrichter, Backup-Wechselrichter (EZ1)

@@ -36,7 +36,11 @@
           "notify_service": "Phone notification on emergency cutoff (optional, e.g. notify.mobile_app_myphone)",
           "absorption_voltage_v": "Absorption voltage",
           "absorption_tolerance_v": "Absorption tolerance",
-          "absorption_minutes": "Absorption time for FULL"
+          "absorption_minutes": "Absorption time for FULL",
+          "lead_battery_type": "Lead battery type (rest-voltage curve)",
+          "battery_cells": "Number of cells (24 V = 12)",
+          "rest_voltage_full_v": "Own rest voltage FULL (0 = learn automatically)",
+          "rest_voltage_empty_v": "Own rest voltage EMPTY (0 = learn automatically)"
         }
       },
       "reconfigure": {
@@ -73,7 +77,11 @@
           "notify_service": "Phone notification on emergency cutoff (optional, e.g. notify.mobile_app_myphone)",
           "absorption_voltage_v": "Absorption voltage",
           "absorption_tolerance_v": "Absorption tolerance",
-          "absorption_minutes": "Absorption time for FULL"
+          "absorption_minutes": "Absorption time for FULL",
+          "lead_battery_type": "Lead battery type (rest-voltage curve)",
+          "battery_cells": "Number of cells (24 V = 12)",
+          "rest_voltage_full_v": "Own rest voltage FULL (0 = learn automatically)",
+          "rest_voltage_empty_v": "Own rest voltage EMPTY (0 = learn automatically)"
         }
       }
     },
@@ -118,8 +126,21 @@
           "notify_service": "Phone notification on emergency cutoff (optional, e.g. notify.mobile_app_myphone)",
           "absorption_voltage_v": "Absorption voltage",
           "absorption_tolerance_v": "Absorption tolerance",
-          "absorption_minutes": "Absorption time for FULL"
+          "absorption_minutes": "Absorption time for FULL",
+          "lead_battery_type": "Lead battery type (rest-voltage curve)",
+          "battery_cells": "Number of cells (24 V = 12)",
+          "rest_voltage_full_v": "Own rest voltage FULL (0 = learn automatically)",
+          "rest_voltage_empty_v": "Own rest voltage EMPTY (0 = learn automatically)"
         }
+      }
+    }
+  },
+  "selector": {
+    "lead_battery_type": {
+      "options": {
+        "pzs_flooded": "Flooded / PzS (traction)",
+        "agm": "AGM",
+        "gel": "Gel"
       }
     }
   }

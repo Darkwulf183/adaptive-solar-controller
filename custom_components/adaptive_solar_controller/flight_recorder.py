@@ -32,6 +32,8 @@ FIELDS = [
     "emergency_reserve","cutoff_credit_v","cutoff_relaxed_v",
     "day_mode","day_mode_reason","pv_day_active","passthrough_limit_w","passthrough_switch_status",
     "backup_switch_status","main_switch_status","main_switch_reason","switch_outages_72h","wlan_unstable",
+    "rest_full_v","rest_empty_v","rest_curve_source","rest_phase_h","rest_align_time","rest_align_v","rest_align_hours",
+    "rest_align_before_pct","rest_align_pct",
 ]
 
 

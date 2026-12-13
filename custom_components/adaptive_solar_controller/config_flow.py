@@ -136,6 +136,19 @@ def _schema(values: dict | None = None) -> vol.Schema:
             selector.NumberSelectorConfig(min=low, max=high, step=step,
                                           mode=selector.NumberSelectorMode.BOX, unit_of_measurement=unit)
         )
+    # dev9: Akkutyp (Blei) und Ruhespannungs-Kennlinie. 0 V = automatisch (Startwert des Typs, dann gelernt).
+    schema[vol.Required(CONF_LEAD_TYPE, default=values.get(CONF_LEAD_TYPE, DEFAULTS[CONF_LEAD_TYPE]))] = selector.SelectSelector(
+        selector.SelectSelectorConfig(options=["pzs_flooded", "agm", "gel"], translation_key=CONF_LEAD_TYPE,
+                                      mode=selector.SelectSelectorMode.DROPDOWN)
+    )
+    schema[vol.Required(CONF_BATTERY_CELLS, default=values.get(CONF_BATTERY_CELLS, DEFAULTS[CONF_BATTERY_CELLS]))] = selector.NumberSelector(
+        selector.NumberSelectorConfig(min=1, max=48, step=1, mode=selector.NumberSelectorMode.BOX)
+    )
+    for key in (CONF_REST_FULL_V, CONF_REST_EMPTY_V):
+        schema[vol.Required(key, default=values.get(key, DEFAULTS[key]))] = selector.NumberSelector(
+            selector.NumberSelectorConfig(min=0, max=60, step=0.01, mode=selector.NumberSelectorMode.BOX,
+                                          unit_of_measurement="V")
+        )
     return vol.Schema(schema)
 
 

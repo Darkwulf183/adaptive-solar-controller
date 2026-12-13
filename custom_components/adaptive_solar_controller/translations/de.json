@@ -36,7 +36,11 @@
           "notify_service": "Handy-Benachrichtigung bei Notabschaltung (optional, z. B. notify.mobile_app_meinhandy)",
           "absorption_voltage_v": "Absorptionsspannung",
           "absorption_tolerance_v": "Absorptions-Toleranz",
-          "absorption_minutes": "Absorptionszeit für FULL"
+          "absorption_minutes": "Absorptionszeit für FULL",
+          "lead_battery_type": "Blei-Akkutyp (Ruhespannungs-Kennlinie)",
+          "battery_cells": "Zellenzahl (24 V = 12)",
+          "rest_voltage_full_v": "Eigene Ruhespannung VOLL (0 = automatisch lernen)",
+          "rest_voltage_empty_v": "Eigene Ruhespannung LEER (0 = automatisch lernen)"
         }
       },
       "reconfigure": {
@@ -73,7 +77,11 @@
           "notify_service": "Handy-Benachrichtigung bei Notabschaltung (optional, z. B. notify.mobile_app_meinhandy)",
           "absorption_voltage_v": "Absorptionsspannung",
           "absorption_tolerance_v": "Absorptions-Toleranz",
-          "absorption_minutes": "Absorptionszeit für FULL"
+          "absorption_minutes": "Absorptionszeit für FULL",
+          "lead_battery_type": "Blei-Akkutyp (Ruhespannungs-Kennlinie)",
+          "battery_cells": "Zellenzahl (24 V = 12)",
+          "rest_voltage_full_v": "Eigene Ruhespannung VOLL (0 = automatisch lernen)",
+          "rest_voltage_empty_v": "Eigene Ruhespannung LEER (0 = automatisch lernen)"
         }
       }
     },
@@ -118,8 +126,21 @@
           "notify_service": "Handy-Benachrichtigung bei Notabschaltung (optional, z. B. notify.mobile_app_meinhandy)",
           "absorption_voltage_v": "Absorptionsspannung",
           "absorption_tolerance_v": "Absorptions-Toleranz",
-          "absorption_minutes": "Absorptionszeit für FULL"
+          "absorption_minutes": "Absorptionszeit für FULL",
+          "lead_battery_type": "Blei-Akkutyp (Ruhespannungs-Kennlinie)",
+          "battery_cells": "Zellenzahl (24 V = 12)",
+          "rest_voltage_full_v": "Eigene Ruhespannung VOLL (0 = automatisch lernen)",
+          "rest_voltage_empty_v": "Eigene Ruhespannung LEER (0 = automatisch lernen)"
         }
+      }
+    }
+  },
+  "selector": {
+    "lead_battery_type": {
+      "options": {
+        "pzs_flooded": "Nass / PzS (Stapler)",
+        "agm": "AGM",
+        "gel": "Gel"
       }
     }
   }

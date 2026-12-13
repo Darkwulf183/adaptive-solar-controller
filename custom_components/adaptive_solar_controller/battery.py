@@ -7,6 +7,7 @@ import time
 
 from .storage import LearningState
 from .rebound_learning import predicted_sag
+from . import rest_voltage as ocv
 
 
 @dataclass
@@ -62,8 +63,21 @@ class BatteryEstimator:
     # report on different poll cycles; that blocked the 10-minute plausibility hold overnight.
     LOW_CURRENT_SPREAD_A = 1.0
     LOW_CURRENT_SPREAD_S = 120.0
-    RELAXED_CURRENT_A = 0.8
-    RELAXED_CONFIRM_S = 600.0
+    # v0.4.9 dev9: Abgleich nur in echter Ruhe auf die Ruhespannungs-Kennlinie (Blei).
+    # Ersetzt den alten 10-Minuten-Abgleich auf die Gerade hard_low..full_transition (Oberflächenladung!).
+    REST_CURRENT_A = 0.3
+    REST_BREAK_CONFIRM_S = 60.0
+    REST_MIN_AFTER_CHARGE_S = 4 * 3600.0
+    REST_FULL_AFTER_CHARGE_S = 8 * 3600.0
+    REST_MIN_AFTER_DISCHARGE_S = 1 * 3600.0
+    REST_FULL_AFTER_DISCHARGE_S = 3 * 3600.0
+    REST_MAX_S = 24 * 3600.0
+    REST_PENDING_MAX_AGE_S = 4 * 24 * 3600.0
+    # Schwache Schätzung aus der Lastkurve (Rebound) nur dort, wo sie gemessen ist (nahe LOW).
+    SAG_HINT_WINDOW_V = 1.2
+    SAG_HINT_CONFIRM_S = 600.0
+    SAG_HINT_GAIN = 0.002
+    SAG_HINT_MAX_FRACTION = 0.0005
     LOW_ANCHOR_MARGIN_V = 0.25
     FULL_PEAK_STEP_V = 0.3
     FULL_CYCLE_MAX_AGE_S = 5 * 24 * 3600.0  # FULL anchor older than this no longer defines a cycle
@@ -85,6 +99,12 @@ class BatteryEstimator:
         self.absorption_voltage_v = 29.4
         self.absorption_tolerance_v = 0.4
         self.absorption_minutes = 120.0
+        # dev9: aus den Optionen (vom Coordinator gesetzt, wie die Absorptionswerte)
+        self.lead_type = ocv.DEFAULT_LEAD_TYPE
+        self.battery_cells = 12
+        self.manual_full_v: float | None = None
+        self.manual_empty_v: float | None = None
+        self._prev_cutoff_latched = bool(state.hard_cutoff_latched)
 
     def observe(
         self,
@@ -139,6 +159,8 @@ class BatteryEstimator:
             self.state.discharge_since_full_kwh = 0.0
             self.state.energy_anchor_samples += 1
             self.state.last_full_anchor_ts = now.timestamp()
+            self.state.rest_pending_full = True
+            self.state.rest_pending_full_ts = now.timestamp()
             self.state.lead_full_priority = 0.0
             self.state.lead_full_opportunity = "fulfilled"
             self.state.lead_strategy_state = "full_reached"
@@ -148,7 +170,10 @@ class BatteryEstimator:
         if capacity_changed:
             capacity = self._effective_capacity()
 
-        self._passive_voltage_plausibility(dt, battery_v, battery_a, hard_low_v, capacity, quality_ok)
+        if self.state.battery_chemistry == "lead_acid":
+            self._track_empty_reference(now, events)
+            self._rest_alignment(now, dt, battery_v, battery_a, capacity, quality_ok, events)
+            self._load_sag_hint(dt, battery_v, battery_a, inverter_output_w, hard_low_v, capacity, quality_ok)
         self._voltage_floor_guard(dt, battery_v, battery_a, hard_low_v, capacity, quality_ok, events)
 
         calibration_complete = self._learn_transition(
@@ -235,8 +260,12 @@ class BatteryEstimator:
     def _bootstrap_energy_if_needed(self, battery_v: float, battery_a: float, hard_low_v: float, capacity: float) -> None:
         if self.state.stored_energy_kwh >= 0.0:
             return
-        transition = max(hard_low_v + 0.6, self.state.learned_full_transition_voltage_v)
-        voltage_fraction = max(0.0, min(1.0, (battery_v - hard_low_v) / max(0.6, transition - hard_low_v)))
+        if self.state.battery_chemistry == "lead_acid":
+            full_v, empty_v, _, _ = self.rest_points()
+            voltage_fraction = ocv.fraction_from_rest_voltage(battery_v, full_v, empty_v)
+        else:
+            transition = max(hard_low_v + 0.6, self.state.learned_full_transition_voltage_v)
+            voltage_fraction = max(0.0, min(1.0, (battery_v - hard_low_v) / max(0.6, transition - hard_low_v)))
         # Only a startup estimate until a real full anchor exists. Charging voltage
         # is explicitly prevented from producing the v0.4.1 90-100% illusion.
         if battery_a > 0.5:
@@ -251,6 +280,8 @@ class BatteryEstimator:
         # Persistent lifetime counters for Home Assistant Energy Dashboard.
         # They use exactly the same accepted V*A*dt samples as Stored Energy,
         # but are never clamped and never reset by battery learning.
+        if self.state.rest_pending_empty:
+            self.state.energy_since_empty_kwh = max(0.0, self.state.energy_since_empty_kwh + delta)
         if delta > 0.0:
             self.state.battery_energy_charged_total_kwh += delta
         elif delta < 0.0:
@@ -345,21 +376,116 @@ class BatteryEstimator:
         self.state.low_anchor_hold_seconds = 0.0
         return changed
 
-    def _passive_voltage_plausibility(self, dt: float, battery_v: float, battery_a: float, hard_low_v: float, capacity: float, quality_ok: bool) -> None:
-        if quality_ok and abs(battery_a) <= self.RELAXED_CURRENT_A:
-            self.state.relaxed_hold_seconds += dt
-        else:
-            self.state.relaxed_hold_seconds = 0.0
-        if self.state.relaxed_hold_seconds < self.RELAXED_CONFIRM_S or not self.state.energy_anchor_seen:
+    # ---------- dev9: Ruhespannungs-Kennlinie ----------
+    def rest_points(self) -> tuple[float, float, str, str]:
+        return ocv.effective_points(
+            lead_type=self.lead_type, cells=self.battery_cells,
+            learned_full_v=self.state.rest_full_v_learned, learned_empty_v=self.state.rest_empty_v_learned,
+            manual_full_v=self.manual_full_v, manual_empty_v=self.manual_empty_v)
+
+    def _track_empty_reference(self, now: datetime, events: list[str]) -> None:
+        """Abschaltung (oder bestätigter LOW-Anker) = 0 %. Danach geladene Energie mitzählen."""
+        latched = bool(self.state.hard_cutoff_latched)
+        if (latched and not self._prev_cutoff_latched) or "ENERGY_LOW_ANCHOR" in events:
+            self.state.rest_pending_empty = True
+            self.state.rest_pending_empty_ts = now.timestamp()
+            self.state.energy_since_empty_kwh = 0.0
+        self._prev_cutoff_latched = latched
+        ts = now.timestamp()
+        if self.state.rest_pending_full and ts - self.state.rest_pending_full_ts > self.REST_PENDING_MAX_AGE_S:
+            self.state.rest_pending_full = False
+        if self.state.rest_pending_empty and ts - self.state.rest_pending_empty_ts > self.REST_PENDING_MAX_AGE_S:
+            self.state.rest_pending_empty = False
+
+    def _rest_alignment(self, now: datetime, dt: float, battery_v: float, battery_a: float,
+                        capacity: float, quality_ok: bool, events: list[str]) -> None:
+        if dt <= 0.0:
             return
-        transition = max(hard_low_v + 0.6, self.state.learned_full_transition_voltage_v)
-        voltage_fraction = max(0.0, min(1.0, (battery_v - hard_low_v) / max(0.6, transition - hard_low_v)))
-        energy_fraction = self.state.stored_energy_kwh / max(0.5, capacity)
-        error = voltage_fraction - energy_fraction
-        # Tiny drift correction only after 10 minutes near zero current. This
-        # cannot recreate the old charge-current voltage bias.
-        correction = max(-0.01, min(0.01, error * 0.02)) * capacity
-        self.state.stored_energy_kwh = max(0.0, min(capacity, self.state.stored_energy_kwh + correction))
+        if abs(battery_a) < self.REST_CURRENT_A:
+            self.state.rest_seconds += dt
+            self.state.rest_break_seconds = 0.0
+            if quality_ok:
+                self.state.rest_last_v = battery_v
+            if self.state.rest_seconds >= self.REST_MAX_S:
+                # Sehr lange Ruhe (z. B. Anlage still): abgleichen und neu beginnen.
+                self._apply_rest(now, capacity, events)
+                self.state.rest_seconds = 0.0
+                self.state.rest_last_activity = "discharge"
+            return
+        self.state.rest_break_seconds += dt
+        if self.state.rest_break_seconds < self.REST_BREAK_CONFIRM_S:
+            return
+        # Ruhe ist vorbei: mit der letzten Ruhespannung abgleichen, dann neue Aktivität merken.
+        if self.state.rest_seconds > 0.0:
+            self._apply_rest(now, capacity, events)
+        self.state.rest_seconds = 0.0
+        self.state.rest_last_activity = "charge" if battery_a > 0 else "discharge"
+
+    def _rest_requirements(self) -> tuple[float, float]:
+        if self.state.rest_last_activity == "discharge":
+            return self.REST_MIN_AFTER_DISCHARGE_S, self.REST_FULL_AFTER_DISCHARGE_S
+        return self.REST_MIN_AFTER_CHARGE_S, self.REST_FULL_AFTER_CHARGE_S
+
+    def _apply_rest(self, now: datetime, capacity: float, events: list[str]) -> None:
+        min_s, full_s = self._rest_requirements()
+        rest_s, v = self.state.rest_seconds, self.state.rest_last_v
+        if rest_s < min_s or v <= 0.0 or capacity <= 0.0:
+            return
+        fully_rested = rest_s >= full_s
+        full_v, empty_v, src_f, src_e = self.rest_points()
+        cells = ocv.normalize_cells(self.battery_cells)
+        stored = max(0.0, self.state.stored_energy_kwh)
+        if fully_rested and self.state.rest_pending_full and src_f != "manual":
+            new = ocv.learn_full_point(rest_v=v, counted_fraction=stored / capacity, full_v=full_v, empty_v=empty_v,
+                                       cells=cells, first=self.state.rest_full_samples == 0)
+            self.state.rest_pending_full = False
+            if new is not None:
+                self.state.rest_full_v_learned = new
+                self.state.rest_full_samples += 1
+                events.append("REST_FULL_LEARNED")
+        if fully_rested and self.state.rest_pending_empty and src_e != "manual":
+            new = ocv.learn_empty_point(rest_v=v, counted_fraction=self.state.energy_since_empty_kwh / capacity,
+                                        full_v=full_v, empty_v=empty_v, cells=cells,
+                                        first=self.state.rest_empty_samples == 0)
+            self.state.rest_pending_empty = False
+            if new is not None:
+                self.state.rest_empty_v_learned = new
+                self.state.rest_empty_samples += 1
+                events.append("REST_EMPTY_LEARNED")
+        full_v, empty_v, _, _ = self.rest_points()
+        target = ocv.fraction_from_rest_voltage(v, full_v, empty_v) * capacity
+        weight = min(1.0, rest_s / full_s)
+        before = stored
+        self.state.stored_energy_kwh = max(0.0, min(capacity, before + weight * (target - before)))
+        self.state.rest_align_ts = now.timestamp()
+        self.state.rest_align_v = round(v, 3)
+        self.state.rest_align_hours = round(rest_s / 3600.0, 2)
+        self.state.rest_align_before_pct = round(before / capacity * 100.0, 1)
+        self.state.rest_align_after_pct = round(self.state.stored_energy_kwh / capacity * 100.0, 1)
+        events.append("REST_ALIGNED")
+
+    def _load_sag_hint(self, dt: float, battery_v: float, battery_a: float, inverter_output_w: float,
+                       hard_low_v: float, capacity: float, quality_ok: bool) -> None:
+        """Schwache Ruhespannungs-Schätzung unter Last: Spannung + gelernter Einbruch (minus 0,2 V Reserve).
+        Nur nahe LOW, wo das Rebound-Modell gemessen ist, nur bei gleichmäßiger Entladung."""
+        model = self.state.rebound_learning_model or {}
+        usable = (quality_ok and battery_a <= -self.REST_CURRENT_A and inverter_output_w > 0.0
+                  and battery_v <= hard_low_v + self.SAG_HINT_WINDOW_V and model.get("valid_bins", 0) >= 5)
+        if not usable:
+            self.state.rest_sag_hold_seconds = 0.0
+            return
+        self.state.rest_sag_hold_seconds += dt
+        if self.state.rest_sag_hold_seconds < self.SAG_HINT_CONFIRM_S:
+            return
+        sag = predicted_sag(model, inverter_output_w)
+        if sag is None:
+            return
+        est_rest_v = battery_v + max(0.0, sag - 0.20)
+        full_v, empty_v, _, _ = self.rest_points()
+        target = ocv.fraction_from_rest_voltage(est_rest_v, full_v, empty_v)
+        error = target - self.state.stored_energy_kwh / capacity
+        step = max(-self.SAG_HINT_MAX_FRACTION, min(self.SAG_HINT_MAX_FRACTION, error * self.SAG_HINT_GAIN))
+        self.state.stored_energy_kwh = max(0.0, min(capacity, self.state.stored_energy_kwh + step * capacity))
 
     def _voltage_floor_guard(self, dt: float, battery_v: float, battery_a: float, hard_low_v: float,
                              capacity: float, quality_ok: bool, events: list[str]) -> None:

@@ -230,6 +230,26 @@ class LearningState:
     switch_outage_ts: list[float] = field(default_factory=list)
     battery_energy_charged_total_kwh: float = 0.0
     battery_energy_discharged_total_kwh: float = 0.0
+    # v0.4.9 dev9: Ruhespannungs-Kennlinie (Blei). 0.0 = noch nicht gelernt -> Startwert des Akkutyps.
+    rest_full_v_learned: float = 0.0
+    rest_empty_v_learned: float = 0.0
+    rest_full_samples: int = 0
+    rest_empty_samples: int = 0
+    rest_seconds: float = 0.0
+    rest_break_seconds: float = 0.0
+    rest_last_activity: str = "charge"
+    rest_last_v: float = 0.0
+    rest_pending_full: bool = False
+    rest_pending_full_ts: float = 0.0
+    rest_pending_empty: bool = False
+    rest_pending_empty_ts: float = 0.0
+    energy_since_empty_kwh: float = 0.0
+    rest_align_ts: float = 0.0
+    rest_align_v: float = 0.0
+    rest_align_hours: float = 0.0
+    rest_align_before_pct: float = -1.0
+    rest_align_after_pct: float = -1.0
+    rest_sag_hold_seconds: float = 0.0
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "LearningState":
@@ -278,7 +298,7 @@ class LearningState:
             "seasonal_history_days", "full_model_samples", "gap_energy_samples", "capacity_samples",
             "battery_model_version", "full_charge_samples", "full_transition_samples", "total_gap_samples",
             "transition_voltage_count", "energy_anchor_samples", "energy_rejected_samples", "extraordinary_gap_samples",
-            "planner_eval_samples", "power_envelope_samples",
+            "planner_eval_samples", "power_envelope_samples", "rest_full_samples", "rest_empty_samples",
         ):
             setattr(state, name, int(getattr(state, name)))
         for name in (
@@ -295,6 +315,9 @@ class LearningState:
             "lead_full_priority", "lead_plan_target_fraction", "lead_plan_priority", "lead_plan_start_energy_kwh", "lead_plan_peak_fraction", "lead_emergency_days", "lead_full_target_days", "planning_confidence_ema", "battery_energy_charged_total_kwh", "battery_energy_discharged_total_kwh", "absorption_seconds",
             "passive_pv_learn_factor", "passive_pv_snapshot_passive_kwh", "passive_pv_snapshot_seasonal_kwh",
             "passive_pv_error_ema_kwh", "seasonal_error_ema_kwh",
+            "rest_full_v_learned", "rest_empty_v_learned", "rest_seconds", "rest_break_seconds", "rest_last_v",
+            "rest_pending_full_ts", "rest_pending_empty_ts", "energy_since_empty_kwh", "rest_align_ts", "rest_align_v",
+            "rest_align_hours", "rest_align_before_pct", "rest_align_after_pct", "rest_sag_hold_seconds",
         ):
             setattr(state, name, float(getattr(state, name)))
         state.extra_switches_owned = [str(e) for e in (state.extra_switches_owned or []) if e]

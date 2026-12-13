@@ -40,6 +40,11 @@ CONF_HARD_MAX_W = "hard_max_w"
 CONF_ABSORPTION_V = "absorption_voltage_v"
 CONF_ABSORPTION_TOLERANCE_V = "absorption_tolerance_v"
 CONF_ABSORPTION_MINUTES = "absorption_minutes"
+# v0.4.9 dev9: Ruhespannungs-Kennlinie (nur Blei; LiFePO4 bleibt über die Auswahl "Battery chemistry")
+CONF_LEAD_TYPE = "lead_battery_type"
+CONF_BATTERY_CELLS = "battery_cells"
+CONF_REST_FULL_V = "rest_voltage_full_v"
+CONF_REST_EMPTY_V = "rest_voltage_empty_v"
 
 # Optional Forecast.Solar inputs. ASC learns how much it can trust them.
 CONF_FORECAST_POWER_NOW = "forecast_power_now"
@@ -75,6 +80,10 @@ DEFAULTS = {
     CONF_ABSORPTION_V: 29.4,
     CONF_ABSORPTION_TOLERANCE_V: 0.4,
     CONF_ABSORPTION_MINUTES: 120.0,
+    CONF_LEAD_TYPE: "pzs_flooded",
+    CONF_BATTERY_CELLS: 12,
+    CONF_REST_FULL_V: 0.0,
+    CONF_REST_EMPTY_V: 0.0,
     CONF_FORECAST_POWER_NOW: "sensor.power_production_now_2",
     CONF_FORECAST_POWER_NEXT_HOUR: "sensor.power_production_next_hour_2",
     CONF_FORECAST_ENERGY_NEXT_HOUR: "sensor.energy_next_hour_2",

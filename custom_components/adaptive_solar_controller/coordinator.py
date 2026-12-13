@@ -25,6 +25,7 @@ from .storage import LearningStore
 from .rebound_learning import rebuild_reference_model, predicted_sag
 from .passive_pv import estimate, summary
 from . import passive_ramp
+from . import rest_voltage
 from .day_mode import MODE_PASSTHROUGH
 from .safety import OK, TRIP_RESULTS, UndervoltageGuard
 
@@ -919,7 +920,48 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
 
     def _extra_data(self) -> dict:
         self._ensure_extras()
-        return dict(self._extra)
+        return {**self._extra, **self._rest_data()}
+
+    def _apply_battery_cfg(self, battery) -> None:
+        cfg = getattr(self, "cfg", None) or {}
+        def num(key):
+            try:
+                return float(cfg.get(key, DEFAULTS[key]))
+            except (TypeError, ValueError):
+                return float(DEFAULTS[key])
+        battery.absorption_voltage_v = num(CONF_ABSORPTION_V)
+        battery.absorption_tolerance_v = num(CONF_ABSORPTION_TOLERANCE_V)
+        battery.absorption_minutes = num(CONF_ABSORPTION_MINUTES)
+        # dev9: Ruhespannungs-Kennlinie
+        battery.lead_type = rest_voltage.normalize_type(cfg.get(CONF_LEAD_TYPE, DEFAULTS[CONF_LEAD_TYPE]))
+        battery.battery_cells = rest_voltage.normalize_cells(cfg.get(CONF_BATTERY_CELLS, DEFAULTS[CONF_BATTERY_CELLS]))
+        battery.manual_full_v = num(CONF_REST_FULL_V) or None
+        battery.manual_empty_v = num(CONF_REST_EMPTY_V) or None
+
+    def _rest_data(self) -> dict:
+        """dev9: Ruhespannungs-Kennlinie und letzter Ruhe-Abgleich für Sensoren, Panel und Recorder."""
+        c = getattr(self, "controller", None)
+        if c is None or not hasattr(getattr(c, "battery", None), "rest_points"):
+            return {}
+        s = c.state
+        if s.battery_chemistry != "lead_acid":
+            lfp = dict.fromkeys(("rest_full_v", "rest_empty_v", "rest_phase_h", "rest_align_pct", "rest_align_v",
+                                 "rest_align_before_pct", "rest_align_hours", "rest_align_time"))
+            lfp["rest_curve_source"] = "lifepo4"
+            return lfp
+        self._apply_battery_cfg(c.battery)
+        full_v, empty_v, src_f, src_e = c.battery.rest_points()
+        ts = s.rest_align_ts
+        data = {
+            "rest_full_v": full_v, "rest_empty_v": empty_v, "rest_curve_source": f"{src_f}/{src_e}",
+            "rest_phase_h": round(s.rest_seconds / 3600.0, 2),
+            "rest_align_pct": s.rest_align_after_pct if ts else None,
+            "rest_align_v": s.rest_align_v if ts else None,
+            "rest_align_before_pct": s.rest_align_before_pct if ts else None,
+            "rest_align_hours": s.rest_align_hours if ts else None,
+            "rest_align_time": datetime.fromtimestamp(ts).astimezone().isoformat(timespec="minutes") if ts else None,
+        }
+        return data
 
     def _sw(self, entity_id: str) -> str | None:
         st = self._state(entity_id) if entity_id else None
@@ -1089,9 +1131,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             return None
         snap = self._snapshot()   # inverter output unavailable (no supply) reads as 0 W
         battery = self.controller.battery
-        battery.absorption_voltage_v = float(self.cfg[CONF_ABSORPTION_V])
-        battery.absorption_tolerance_v = float(self.cfg[CONF_ABSORPTION_TOLERANCE_V])
-        battery.absorption_minutes = float(self.cfg[CONF_ABSORPTION_MINUTES])
+        self._apply_battery_cfg(battery)
         estimate = battery.observe(
             now=datetime.now().astimezone(), battery_v=snap.battery_v, battery_a=snap.battery_a,
             battery_w=snap.battery_w, pv_w=snap.pv_w, grid_w=snap.grid_w, inverter_output_w=snap.inverter_output_w,
@@ -1203,9 +1243,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             return await self._paused_record("warmup_after_enable", warmup=True)
 
         snap=self._snapshot(); now=datetime.now().astimezone()
-        self.controller.battery.absorption_voltage_v = float(self.cfg[CONF_ABSORPTION_V])
-        self.controller.battery.absorption_tolerance_v = float(self.cfg[CONF_ABSORPTION_TOLERANCE_V])
-        self.controller.battery.absorption_minutes = float(self.cfg[CONF_ABSORPTION_MINUTES])
+        self._apply_battery_cfg(self.controller.battery)
         had_full_cycle = bool(self.controller.state.full_cycle_active)
         old_capacity_kwh = self.controller.state.usable_capacity_estimate_kwh
         result=self.controller.calculate(snap, now, float(self.cfg[CONF_GRID_TARGET]), float(self.cfg[CONF_BACKUP_BLOCK_W]), float(self.cfg[CONF_MIN_TARGET_W]), float(self.cfg[CONF_MAX_STEP_W]), float(self.controller.state.inverter_max_power_w))
