@@ -51,6 +51,14 @@ class LearningState:
     forecast_daily_samples: int = 0
     forecast_day: str | None = None
     forecast_today_anchor_kwh: float | None = None
+    # v0.4.10 dev1: Open-Meteo als zweite Prognosequelle (lernt getrennt, startet bei null)
+    om_forecast_bias_ema: float = 1.0
+    om_forecast_abs_error_ema: float = 0.5
+    om_forecast_samples: int = 0
+    om_forecast_daily_bias_ema: float = 1.0
+    om_forecast_daily_error_ema: float = 0.5
+    om_forecast_daily_samples: int = 0
+    om_forecast_today_anchor_kwh: float | None = None
     actual_pv_today_kwh: float = 0.0
     last_pv_ts: float | None = None
     average_actual_day_kwh: float = 0.0
@@ -294,7 +302,7 @@ class LearningState:
         # Coerce values saved by older releases and preserve old learned state.
         for name in (
             "samples", "response_samples", "prediction_eval_samples",
-            "forecast_samples", "forecast_daily_samples", "battery_strategy_samples",
+            "forecast_samples", "forecast_daily_samples", "om_forecast_samples", "om_forecast_daily_samples", "battery_strategy_samples",
             "seasonal_history_days", "full_model_samples", "gap_energy_samples", "capacity_samples",
             "battery_model_version", "full_charge_samples", "full_transition_samples", "total_gap_samples",
             "transition_voltage_count", "energy_anchor_samples", "energy_rejected_samples", "extraordinary_gap_samples",
@@ -303,7 +311,8 @@ class LearningState:
             setattr(state, name, int(getattr(state, name)))
         for name in (
             "gain", "integral", "forecast_bias_ema", "forecast_abs_error_ema",
-            "forecast_daily_bias_ema", "forecast_daily_error_ema", "learned_battery_high_v",
+            "forecast_daily_bias_ema", "forecast_daily_error_ema",
+            "om_forecast_bias_ema", "om_forecast_abs_error_ema", "om_forecast_daily_bias_ema", "om_forecast_daily_error_ema", "learned_battery_high_v",
             "battery_strategy_max_v", "learned_full_voltage_v", "learned_gap_energy_kwh",
             "usable_capacity_estimate_kwh", "learned_full_charge_voltage_v",
             "learned_full_transition_voltage_v", "learned_total_gap_energy_kwh",

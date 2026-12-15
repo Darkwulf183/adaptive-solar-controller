@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.10 dev1 (Teststand, nicht veröffentlicht)
+
+- **Open-Meteo als zweite PV-Prognose:** Neben Forecast.Solar liest ASC jetzt optional Open-Meteo Solar Forecast
+  (Standard: `sensor.home_power_production_now`, `sensor.home_energy_production_today`, `..._today_remaining`, `..._tomorrow`).
+  Neue optionale Felder in den Optionen. Ein geleertes Prognosefeld bleibt jetzt leer (bisher kam der Standardwert zurück), so lässt sich
+  eine Quelle abschalten.
+- **Jede Quelle lernt für sich** Korrekturfaktor und Vertrauen gegen die echte PV (Leistung jetzt ab 100 W Prognose und Tagessumme), genau wie
+  bisher Forecast.Solar. Forecast.Solar behält alles Gelernte, Open-Meteo startet bei null.
+- **Der Planer bekommt einen Mischwert** für „Rest heute“ und „morgen“: jede Quelle mit ihrem Faktor korrigiert, gewichtet nach Vertrauen
+  (Gewicht mindestens 0,05). Das Forecast-Vertrauen für den Planer ist der gewichtete Mittelwert der Quellen. Fällt eine Quelle aus, zählt nur
+  die andere. Fallen beide aus, nimmt der Planer wie bisher den Saisonwert. Mit nur Forecast.Solar rechnet ASC genau wie in 0.4.9.
+- Panel (Planer & Prognose): neue Karte *Prognosequellen* (je Quelle Morgen roh/korrigiert, Rest heute, Faktor, Vertrauen, Gewicht, darunter der
+  Mischwert). Neue Sensoren `forecast_solar_*` und `open_meteo_*` (trust, weight, correction_factor, remaining_today, tomorrow, tomorrow_raw).
+  Recorder: neue Spalten `fs_forecast_*` und `om_forecast_*` (available, trust, bias, weight, raw_remaining_kwh, raw_tomorrow_kwh,
+  remaining_kwh, tomorrow_kwh).
+- Noch nicht dabei: Tag 2 bis 7 von Open-Meteo für den 48/72-h-Horizont (eigener Schritt).
+
 ## 0.4.9 RC1
 
 (Zusammenfassung der Teststände dev1 bis dev9. Einzelheiten in den Abschnitten darunter.)

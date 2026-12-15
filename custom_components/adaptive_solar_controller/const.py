@@ -54,6 +54,11 @@ CONF_FORECAST_ENERGY_TODAY = "forecast_energy_today"
 CONF_FORECAST_ENERGY_REMAINING = "forecast_energy_remaining"
 CONF_FORECAST_ENERGY_TOMORROW = "forecast_energy_tomorrow"
 CONF_FORECAST_PEAK_TIME_TODAY = "forecast_peak_time_today"
+# v0.4.10 dev1: Open-Meteo Solar Forecast als zweite Quelle (optional, leer = aus)
+CONF_OM_POWER_NOW = "om_forecast_power_now"
+CONF_OM_ENERGY_TODAY = "om_forecast_energy_today"
+CONF_OM_ENERGY_REMAINING = "om_forecast_energy_remaining"
+CONF_OM_ENERGY_TOMORROW = "om_forecast_energy_tomorrow"
 
 DEFAULTS = {
     CONF_GRID_SENSOR: "sensor.e320_power_in",
@@ -91,6 +96,10 @@ DEFAULTS = {
     CONF_FORECAST_ENERGY_REMAINING: "sensor.energy_production_today_remaining_2",
     CONF_FORECAST_ENERGY_TOMORROW: "sensor.energy_production_tomorrow_2",
     CONF_FORECAST_PEAK_TIME_TODAY: "sensor.power_highest_peak_time_today_2",
+    CONF_OM_POWER_NOW: "sensor.home_power_production_now",
+    CONF_OM_ENERGY_TODAY: "sensor.home_energy_production_today",
+    CONF_OM_ENERGY_REMAINING: "sensor.home_energy_production_today_remaining",
+    CONF_OM_ENERGY_TOMORROW: "sensor.home_energy_production_tomorrow",
 }
 
 MODE_OFF = "off"

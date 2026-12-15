@@ -32,7 +32,16 @@ FORECAST_FIELDS = [
     CONF_FORECAST_ENERGY_REMAINING,
     CONF_FORECAST_ENERGY_TOMORROW,
     CONF_FORECAST_PEAK_TIME_TODAY,
+    CONF_OM_POWER_NOW,
+    CONF_OM_ENERGY_TODAY,
+    CONF_OM_ENERGY_REMAINING,
+    CONF_OM_ENERGY_TOMORROW,
 ]
+
+
+def _clear_empty_forecast(user_input: dict[str, Any]) -> dict[str, Any]:
+    """Ein geleertes Prognosefeld fehlt in user_input. Ohne leeren Eintrag käme sonst der Standardwert zurück."""
+    return {**{key: "" for key in FORECAST_FIELDS}, **user_input}
 
 
 def _entity_selector(domain: str | list[str]) -> selector.EntitySelector:
@@ -159,7 +168,7 @@ class AdaptiveSolarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             await self.async_set_unique_id("adaptive_solar_controller")
             self._abort_if_unique_id_configured()
-            return self.async_create_entry(title="Adaptive Solar Controller", data=user_input)
+            return self.async_create_entry(title="Adaptive Solar Controller", data=_clear_empty_forecast(user_input))
         return self.async_show_form(step_id="user", data_schema=_schema())
 
     async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -169,7 +178,7 @@ class AdaptiveSolarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             self.hass.config_entries.async_update_entry(entry, options={})
             return self.async_update_reload_and_abort(
                 entry,
-                data_updates=user_input,
+                data_updates=_clear_empty_forecast(user_input),
                 reload_even_if_entry_is_unchanged=False,
             )
         return self.async_show_form(step_id="reconfigure", data_schema=_schema(current))
@@ -184,5 +193,5 @@ class AdaptiveSolarOptionsFlow(OptionsFlowWithReload):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         current = {**DEFAULTS, **self.config_entry.data, **self.config_entry.options}
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            return self.async_create_entry(data=_clear_empty_forecast(user_input))
         return self.async_show_form(step_id="init", data_schema=_schema(current))

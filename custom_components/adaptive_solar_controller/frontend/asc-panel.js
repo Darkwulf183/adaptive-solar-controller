@@ -100,6 +100,11 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
     reboundBins:"sensor.adaptive_solar_controller_rebound_valid_power_bins",reboundSag:"sensor.adaptive_solar_controller_rebound_predicted_voltage_sag",
     lowPhase:"sensor.adaptive_solar_controller_low_recovery_phase",lowRemaining:"sensor.adaptive_solar_controller_low_recovery_remaining",
     measureQuality:"sensor.adaptive_solar_controller_battery_measurement_quality",seasonalToday:"sensor.adaptive_solar_controller_seasonal_expected_pv_today",
+    fcTomorrow:"sensor.adaptive_solar_controller_corrected_pv_energy_tomorrow",fcRemaining:"sensor.adaptive_solar_controller_corrected_pv_energy_remaining_today",
+    fsTrust:"sensor.adaptive_solar_controller_forecast_solar_trust",fsWeight:"sensor.adaptive_solar_controller_forecast_solar_weight",fsBias:"sensor.adaptive_solar_controller_forecast_solar_correction_factor",
+    fsRemaining:"sensor.adaptive_solar_controller_forecast_solar_remaining_today",fsTomorrow:"sensor.adaptive_solar_controller_forecast_solar_tomorrow",fsTomorrowRaw:"sensor.adaptive_solar_controller_forecast_solar_tomorrow_raw",
+    omTrust:"sensor.adaptive_solar_controller_open_meteo_trust",omWeight:"sensor.adaptive_solar_controller_open_meteo_weight",omBias:"sensor.adaptive_solar_controller_open_meteo_correction_factor",
+    omRemaining:"sensor.adaptive_solar_controller_open_meteo_remaining_today",omTomorrow:"sensor.adaptive_solar_controller_open_meteo_tomorrow",omTomorrowRaw:"sensor.adaptive_solar_controller_open_meteo_tomorrow_raw",
     seasonalTomorrow:"sensor.adaptive_solar_controller_seasonal_expected_pv_tomorrow",seasonalConf:"sensor.adaptive_solar_controller_seasonal_confidence",
     inverterMax:"number.adaptive_solar_controller_inverter_max_power",lowMode:"select.adaptive_solar_controller_low_recovery_calibration_mode",
     lowStatus:"sensor.adaptive_solar_controller_low_recovery_status",lowStep:"sensor.adaptive_solar_controller_low_recovery_step",lowRuns:"sensor.adaptive_solar_controller_low_recovery_successful_runs",
@@ -361,8 +366,22 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
       ${this.bar("Korrigierter Forecast", this.val(c.correctedToday, 1, "kWh"), (fc ?? 0) / mx * 100, "ok", { e: c.correctedToday })}
       ${this.bar("Saison-Erwartung", this.val(c.seasonalToday, 1, "kWh"), (se ?? 0) / mx * 100, "mute", { e: c.seasonalToday })}
       <div class="row"><span>Abweichung echt − Forecast</span><b class="${dev === null ? "" : dev < 0 ? "neg" : "pos"}">${dev === null ? "—" : this.fs(dev, 2) + " kWh"}</b></div>
-      ${this.meter("Forecast-Vertrauen", c.forecast)}${this.rowT("Forecast-Reputation", c.forecastrep)}
+      ${this.meter("Forecast-Vertrauen (Mischwert)", c.forecast)}${this.rowT("Forecast-Reputation", c.forecastrep)}
       ${this.row("Saison-Erwartung morgen", c.seasonalTomorrow, 1, "kWh")}`, { icon: "☀️" });
+    // 0.4.10 dev1: zwei Prognosequellen, Planer rechnet mit dem Mischwert
+    const srcCell = (id, d, u) => `<b class="click" data-e="${id}">${this.val(id, d, u)}</b>`;
+    const srcRow = (l, f, o, d, u) => `<div class="srow"><span>${l}</span>${srcCell(f, d, u)}${srcCell(o, d, u)}</div>`;
+    const sources = this.card("Prognosequellen", `
+      <div class="srow shead"><span></span><b>Forecast.Solar</b><b>Open-Meteo</b></div>
+      ${srcRow("Morgen roh", c.fsTomorrowRaw, c.omTomorrowRaw, 2, "kWh")}
+      ${srcRow("Morgen korrigiert", c.fsTomorrow, c.omTomorrow, 2, "kWh")}
+      ${srcRow("Rest heute korrigiert", c.fsRemaining, c.omRemaining, 2, "kWh")}
+      ${srcRow("Korrekturfaktor", c.fsBias, c.omBias, 2, "")}
+      ${srcRow("Vertrauen", c.fsTrust, c.omTrust, 0, "%")}
+      ${srcRow("Gewicht", c.fsWeight, c.omWeight, 0, "%")}
+      <div class="sep"></div>
+      ${this.row("Mischwert morgen (Planer)", c.fcTomorrow, 2, "kWh")}${this.row("Mischwert Rest heute (Planer)", c.fcRemaining, 2, "kWh")}
+      <p class="hint">Jede Quelle lernt Korrekturfaktor und Vertrauen gegen die echte PV. Gewicht nach Vertrauen, eine neue Quelle zählt anfangs nur wenig. Fällt eine Quelle aus, zählt nur die andere, fallen beide aus, der Saisonwert.</p>`, { icon: "🌤️" });
     const demand = this.card("Bedarf & Überschuss", `
       ${this.bar("Gesamtbedarf gelernt", this.val(c.totalNeed, 2, "kWh"), (this.num(c.totalNeed) ?? 0) / need * 100, "acc", { e: c.totalNeed })}
       ${this.bar("Typischer Bedarf", this.val(c.typical, 2, "kWh"), (this.num(c.typical) ?? 0) / need * 100, "mute", { e: c.typical })}
@@ -374,7 +393,7 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
       ${this.rowT("Strategie", c.chemStrategy)}${this.rowT("Batterietyp", c.chem)}
       ${this.meter("Vollladungs-Priorität", c.fullPriority)}${this.rowT("Vollladungs-Gelegenheit", c.fullOpportunity)}${this.row("Tage seit letzter Vollladung", c.daysFull, 1, "Tage")}
       <p class="hint">LiFePO₄ behält die 4.3-Energiestrategie. Lead/PzS kann Energie über mehrere Tage für eine echte Vollladung zurückhalten.</p>`, { icon: "🧪" });
-    return `<div class="cols">${planner}${horizon}${pv}${demand}${chem}</div>`;
+    return `<div class="cols">${planner}${horizon}${pv}${sources}${demand}${chem}</div>`;
   }
 
   restSrcLabel(v) {
@@ -675,6 +694,7 @@ h1{font-size:26px;line-height:1.15;margin:0;font-weight:600}h2{font-size:15px;ma
 .cols{column-width:320px;column-gap:14px}.cols>.card{break-inside:avoid;-webkit-column-break-inside:avoid;margin:0 0 14px}
 .click{cursor:pointer}.click:hover{opacity:.82}
 .row{display:flex;justify-content:space-between;gap:14px;padding:8px 2px;border-bottom:1px solid var(--line);font-size:14px}.row:last-child{border-bottom:0}
+.srow{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:10px;padding:7px 2px;border-bottom:1px solid var(--line);font-size:14px}.srow span{color:var(--mute)}.srow b{font-weight:600;text-align:right}.shead b{font-size:12px;color:var(--mute)}
 .row span{color:var(--mute)}.row b{font-weight:600;text-align:right;min-width:0;overflow-wrap:anywhere}.path{font-size:12px;font-weight:500}
 .sep{height:10px}.hint{color:var(--mute);font-size:12.5px;line-height:1.5;margin:10px 0 0}.hint.top{margin:-4px 0 12px}.lbl{color:var(--mute);font-size:12px;text-transform:uppercase;letter-spacing:.06em;margin:12px 0 6px}
 .pos{color:var(--ok)}.neg{color:var(--bad)}

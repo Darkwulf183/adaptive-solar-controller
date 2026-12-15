@@ -34,6 +34,7 @@ FIELDS = [
     "backup_switch_status","main_switch_status","main_switch_reason","switch_outages_72h","wlan_unstable",
     "rest_full_v","rest_empty_v","rest_curve_source","rest_phase_h","rest_align_time","rest_align_v","rest_align_hours",
     "rest_align_before_pct","rest_align_pct",
+    "fs_forecast_available","fs_forecast_trust","fs_forecast_bias","fs_forecast_weight","fs_forecast_raw_remaining_kwh","fs_forecast_raw_tomorrow_kwh","fs_forecast_remaining_kwh","fs_forecast_tomorrow_kwh","om_forecast_available","om_forecast_trust","om_forecast_bias","om_forecast_weight","om_forecast_raw_remaining_kwh","om_forecast_raw_tomorrow_kwh","om_forecast_remaining_kwh","om_forecast_tomorrow_kwh",
 ]
 
 

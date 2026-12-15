@@ -8,7 +8,7 @@ from .battery import BatteryEstimator
 from .day_mode import MODE_PASSTHROUGH, DayModePlanner
 from .rebound_learning import predicted_sag
 from .const import MODE_ADAPTIVE, MODE_OFF, MODE_PREDICTIVE, PREDICTION_MATURE, PREDICTION_USABLE
-from .forecast import SolarForecastLearner
+from .forecast import SOURCE_FORECAST_SOLAR, SOURCE_OPEN_METEO, SolarForecastLearner, SourceReading
 from .learning import PatternLearner
 from .planner import EnergyPlanner
 from .seasonal import SeasonalProductionLearner
@@ -34,6 +34,11 @@ class PlantSnapshot:
     forecast_energy_today_kwh: float | None = None
     forecast_energy_remaining_kwh: float | None = None
     forecast_energy_tomorrow_kwh: float | None = None
+    # v0.4.10 dev1: Open-Meteo (zweite Quelle)
+    om_power_now_w: float | None = None
+    om_energy_today_kwh: float | None = None
+    om_energy_remaining_kwh: float | None = None
+    om_energy_tomorrow_kwh: float | None = None
     measurement_spread_s: float = 0.0
 
 
@@ -126,6 +131,7 @@ class ControlResult:
     day_mode_reason: str = ""
     pv_day_active: bool = False
     passthrough_limit_w: float | None = None
+    forecast_sources: dict | None = None
 
 
 class AdaptiveController:
@@ -148,6 +154,20 @@ class AdaptiveController:
         self._previous_grid_w: float | None = None
         self._export_streak = 0
 
+
+    @staticmethod
+    def _forecast_detail(sources: dict) -> dict:
+        """Je Quelle gerundet für Sensoren, Panel und Recorder (Vertrauen/Gewicht in %)."""
+        out = {}
+        for name, d in sources.items():
+            r3 = lambda v: None if v is None else round(v, 3)
+            out[name] = {
+                "available": bool(d["available"]), "trust": round(d["trust"] * 100.0, 1), "bias": round(d["bias"], 3),
+                "reputation": d["reputation"], "weight": round(d["weight"] * 100.0, 1),
+                "raw_remaining_kwh": r3(d["raw_remaining_kwh"]), "raw_tomorrow_kwh": r3(d["raw_tomorrow_kwh"]),
+                "remaining_kwh": r3(d["remaining_kwh"]), "tomorrow_kwh": r3(d["tomorrow_kwh"]),
+            }
+        return out
     def reset_transient(self) -> None:
         self.state.integral = 0.0
         self._last_command_target = None
@@ -182,10 +202,17 @@ class AdaptiveController:
             self._last_command_grid = None
             self._last_command_learning_eligible = False
 
-        self.forecast.observe(now, snapshot.pv_w, snapshot.forecast_power_now_w, snapshot.forecast_energy_today_kwh)
-        forecast_trust, forecast_bias, forecast_reputation = self.forecast.trust()
-        corrected_remaining = None if snapshot.forecast_energy_remaining_kwh is None else max(0.0, snapshot.forecast_energy_remaining_kwh * forecast_bias)
-        corrected_tomorrow = None if snapshot.forecast_energy_tomorrow_kwh is None else max(0.0, snapshot.forecast_energy_tomorrow_kwh * forecast_bias)
+        readings = {
+            SOURCE_FORECAST_SOLAR: SourceReading(snapshot.forecast_power_now_w, snapshot.forecast_energy_today_kwh,
+                                                 snapshot.forecast_energy_remaining_kwh, snapshot.forecast_energy_tomorrow_kwh),
+            SOURCE_OPEN_METEO: SourceReading(snapshot.om_power_now_w, snapshot.om_energy_today_kwh,
+                                             snapshot.om_energy_remaining_kwh, snapshot.om_energy_tomorrow_kwh),
+        }
+        self.forecast.observe(now, snapshot.pv_w, readings)
+        blend = self.forecast.blend(readings)
+        forecast_trust, forecast_bias, forecast_reputation = blend.trust, blend.bias, blend.reputation
+        corrected_remaining = blend.remaining_kwh
+        corrected_tomorrow = blend.tomorrow_kwh
 
         self.seasonal.observe_daily_total(now, snapshot.daily_production_kwh)
         seasonal_today, seasonal_tomorrow, seasonal_confidence = self.seasonal.today_and_tomorrow(now)
@@ -410,6 +437,7 @@ class AdaptiveController:
             forecast_bias=round(forecast_bias, 3), forecast_reputation=forecast_reputation,
             corrected_forecast_remaining_kwh=None if corrected_remaining is None else round(corrected_remaining, 3),
             corrected_forecast_tomorrow_kwh=None if corrected_tomorrow is None else round(corrected_tomorrow, 3),
+            forecast_sources=self._forecast_detail(blend.sources),
             seasonal_expected_today_kwh=None if seasonal_today is None else round(seasonal_today, 2),
             seasonal_expected_tomorrow_kwh=None if seasonal_tomorrow is None else round(seasonal_tomorrow, 2),
             seasonal_confidence=round(seasonal_confidence * 100.0, 1),

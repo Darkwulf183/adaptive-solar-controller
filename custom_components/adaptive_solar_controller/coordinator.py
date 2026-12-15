@@ -1104,6 +1104,17 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
                 stamps.append(max(t.timestamp() for t in seen))
         return max(stamps) - min(stamps) if len(stamps) >= 2 else 999.0
 
+    @staticmethod
+    def _forecast_source_data(result) -> dict:
+        """v0.4.10 dev1: Kennzahlen je Prognosequelle (fs = Forecast.Solar, om = Open-Meteo)."""
+        out = {}
+        for short, name in (("fs", "forecast_solar"), ("om", "open_meteo")):
+            d = (result.forecast_sources or {}).get(name) or {}
+            for key in ("available", "trust", "bias", "weight", "reputation", "raw_remaining_kwh", "raw_tomorrow_kwh",
+                        "remaining_kwh", "tomorrow_kwh"):
+                out[f"{short}_forecast_{key}"] = d.get(key)
+        return out
+
     def _snapshot(self) -> PlantSnapshot:
         battery_v = self._float(CONF_BATTERY_VOLTAGE_SENSOR); battery_a = self._float(CONF_BATTERY_CURRENT_SENSOR)
         battery_w = self._float_entity(self.cfg.get(CONF_BATTERY_POWER_SENSOR), None)
@@ -1120,6 +1131,10 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             forecast_energy_today_kwh=self._float_entity(self.cfg.get(CONF_FORECAST_ENERGY_TODAY), None),
             forecast_energy_remaining_kwh=self._float_entity(self.cfg.get(CONF_FORECAST_ENERGY_REMAINING), None),
             forecast_energy_tomorrow_kwh=self._float_entity(self.cfg.get(CONF_FORECAST_ENERGY_TOMORROW), None),
+            om_power_now_w=self._float_entity(self.cfg.get(CONF_OM_POWER_NOW), None),
+            om_energy_today_kwh=self._float_entity(self.cfg.get(CONF_OM_ENERGY_TODAY), None),
+            om_energy_remaining_kwh=self._float_entity(self.cfg.get(CONF_OM_ENERGY_REMAINING), None),
+            om_energy_tomorrow_kwh=self._float_entity(self.cfg.get(CONF_OM_ENERGY_TOMORROW), None),
             measurement_spread_s=self._measurement_spread_s(),
         )
 
@@ -1344,6 +1359,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             "battery_energy_charged_total_kwh":self.controller.state.battery_energy_charged_total_kwh,
             "battery_energy_discharged_total_kwh":self.controller.state.battery_energy_discharged_total_kwh,
             "actual_pv_today_kwh":snap.daily_production_kwh,
+            **self._forecast_source_data(result),
             "corrected_forecast_today_total_kwh":None if snap.daily_production_kwh is None or result.corrected_forecast_remaining_kwh is None else round(snap.daily_production_kwh + result.corrected_forecast_remaining_kwh,3),
             "day_mode":result.day_mode, "day_mode_reason":result.day_mode_reason,
             "pv_day_active":result.pv_day_active, "passthrough_limit_w":result.passthrough_limit_w,
@@ -1373,7 +1389,9 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
                 "prediction_confidence":result.confidence, "response_gain":result.gain, "deadband_export_w":result.deadband_negative_w,
                 "deadband_import_w":result.deadband_positive_w, "export_escalation":result.export_escalation, "forecast_trust":result.forecast_trust,
                 "forecast_bias":result.forecast_bias, "corrected_remaining_kwh":result.corrected_forecast_remaining_kwh,
-                "corrected_tomorrow_kwh":result.corrected_forecast_tomorrow_kwh, "seasonal_today_kwh":result.seasonal_expected_today_kwh,
+                "corrected_tomorrow_kwh":result.corrected_forecast_tomorrow_kwh,
+                **{k: (int(v) if isinstance(v, bool) else v) for k, v in self._forecast_source_data(result).items()},
+                "seasonal_today_kwh":result.seasonal_expected_today_kwh,
                 "seasonal_tomorrow_kwh":result.seasonal_expected_tomorrow_kwh, "seasonal_confidence":result.seasonal_confidence,
                 "seasonal_history_days":self.controller.state.seasonal_history_days,
                 "seasonal_history_coverage":round(min(1.0,self.controller.state.seasonal_history_days / 1100),4),
