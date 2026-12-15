@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.9 RC1
+
+(Zusammenfassung der Teststände dev1 bis dev9. Einzelheiten in den Abschnitten darunter.)
+
+- **Akkustand über Ruhespannungs-Kennlinie (dev9):** Blei-Akkus werden nur noch in echter Ruhe (unter 0,3 A, nach Ladung ab 4 h, nach Entladung
+  ab 1 h) einmal mit der Ruhespannung abgeglichen, meist morgens bei Beginn der PV-Ladung. Kein Sprung mehr nach PV-Ende durch Oberflächenladung.
+  Neue Optionen Akkutyp (Nass/PzS, AGM, Gel), Zellenzahl, eigene Ruhespannung VOLL/LEER (0 = automatisch, ASC lernt die Punkte).
+- **EZ1 und Hauptschalter in der Schutzabschaltung (dev6–dev8):** Backup-Wechselrichter und Shelly-Hauptschalter werden bei Notabschaltung,
+  FULL-Sperre und Notstrom-Vorsorge mitgeschaltet. Energiebilanz und FULL-Erkennung laufen bei ausgeschalteter Solar-Freigabe weiter.
+  Im Panel lassen sich alle Wechselrichter-Schalter von Hand schalten.
+- **Tagesmodus PV-Durchleitung (dev5):** Bei vollem Akku und schwacher Prognose gibt der Wechselrichter nur die PV-Leistung ab, der Akku bleibt voll.
+- **Planer teilt Energie bei mehreren schwachen Tagen ein (dev1),** Notfalltage einstellbar, Recorder-Rotation (dev2).
+- **Messqualität und Panel:** weniger `degraded` bei kleinem Strom (dev1, dev3), Verlaufskurven repariert, passives PV-Modell als lernende Rampe
+  (nur Anzeige) (dev4).
+- Geprüft an der eigenen Anlage 13.–15.12.2026: Ruhe-Abgleich zweimal wie berechnet, keine Fehler oder Warnungen.
+
 ## 0.4.9 dev9 (Teststand, nicht veröffentlicht)
 
 - **Ruhespannungs-Kennlinie statt Gerade:** Der Akkustand (Blei) wird nicht mehr 10 Minuten nach Ladeende auf die Gerade

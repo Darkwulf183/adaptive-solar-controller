@@ -1,18 +1,19 @@
 **Release Candidate.** Vor dem Update `.storage` sichern und die Änderungen unten lesen.
 
 ## Was ist neu
-- **Notstrom-Vorsorge:** Neuer Schalter. Ist er an, bleibt der Wechselrichter aus und der Akku wird nur per PV geladen (z. B. vor einem Sturm). Handeinschalten wird respektiert.
-- **Wiedereinschalten nach Notabschaltung:** Der Wechselrichter geht nach einer Unterspannungs-Abschaltung erst mit einem neuen bestätigten FULL-Anker (1 h gehalten) wieder an.
-- **Handy-Benachrichtigung:** Optionales Feld `notify.<dienst>` in der Konfiguration, Push bei Notabschaltung und beim Wiedereinschalten.
-- **FULL-Lernen:** Der FULL-Spitzenwert gilt nur noch pro Ladephase (max. gelernt + 0,3 V). Ein alter Ausreißer blockiert FULL nicht mehr. Neuer Knopf *Reset learned full charge voltage*.
-- **FULL-Zyklus:** Eine kurze PV-Zwischenladung beendet den Zyklus nicht mehr, Entladung wird netto gerechnet, FULL-Anker gilt 5 Tage. Niedrig-Anker und Kapazitätslernen werden nicht mehr zu Unrecht abgelehnt.
-- **Panel:** Entitäten aus der Konfiguration, Notstrom-Schalter und -Hinweis, Reset-Knopf, Status der Wechselrichter-Sperre, Recorder-Download, deutsche Texte.
-- **Versionsnummer** kommt überall aus `manifest.json` (neuer Sensor *ASC version*). Neuer Sensor *Inverter switch status*.
-- **Flight Recorder:** Zeilen auch bei pausierter Regelung, neue Spalten `emergency_reserve`, `cutoff_credit_v`, `cutoff_relaxed_v`.
-- **Tests:** 84 Tests mit simuliertem Home Assistant.
+- **Akkustand über Ruhespannungs-Kennlinie (Blei):** Abgleich nur noch in echter Ruhe (unter 0,3 A, nach Ladung ab 4 h, nach Entladung ab 1 h), einmal am Ende der Ruhephase, meist morgens bei Beginn der PV-Ladung. Kein Sprung mehr nach PV-Ende durch Oberflächenladung. Die kWh-Zählung bleibt die Grundlage.
+- **Neue Optionen:** Akkutyp (Nass/PzS, AGM, Gel), Zellenzahl, eigene Ruhespannung VOLL und LEER (0 = automatisch). ASC lernt beide Punkte selbst (VOLL nach einem FULL, LEER nach Notabschaltung oder LOW-Anker). Eigene Werte werden nie überschrieben.
+- **Backup-Wechselrichter (EZ1) und Hauptschalter:** Neue optionale Felder. Notabschaltung, FULL-Sperre und Notstrom-Vorsorge schalten den EZ1 mit aus, der Hauptschalter (z. B. Shelly) trennt bei Notabschaltung als Rückfallebene. Handschalten hat Vorrang.
+- **Panel:** Wechselrichter-Schalter von Hand schalten (Reiter Steuerung), neue Karte *Ruhespannung · Kennlinie*, Verlaufskurven repariert.
+- **Tagesmodus PV-Durchleitung:** Bei vollem Akku und schwacher Prognose gibt der Wechselrichter nur die PV-Leistung ab, der Akku bleibt voll (Schalter *PV passthrough automatic*).
+- **Planer:** Bei mehreren schwachen Tagen wird das Batteriebudget bis zur nächsten Lademöglichkeit eingeteilt. Notfalltage ohne FULL einstellbar (9–21).
+- **Energiebilanz läuft weiter,** wenn die Solar-Freigabe aus ist (nur die Regelung pausiert).
+- **Flight Recorder:** neue Spalten für Kennlinie, Abgleich, Schalter und Tagesmodus; Dateien älter als 120 Tage werden gelöscht.
 
 ## Wichtig beim Update
-Nach dem Einspielen Home Assistant neu starten und den Browser-Cache leeren (Strg+F5), damit das neue Panel geladen wird. Einstellungen und Gelerntes bleiben erhalten. Das Handy-Feld ist leer, bis du es in den Optionen einträgst.
+- Nach dem Einspielen Home Assistant neu starten. Das Panel wird ohne Versionszusatz geladen: die Panel-Datei `/asc_static/asc-panel.js` einmal direkt im Browser öffnen und mit Strg+F5 neu laden.
+- Nach dem Update fällt der angezeigte Akkustand beim ersten Ruhe-Abgleich unter Umständen deutlich (an der Testanlage 68,7 → 31,2 %). Das ist gewollt: die alte Schätzung lag zu hoch.
+- Die Kennlinie startet mit Datenblattwerten (PzS 2,125/1,970 V je Zelle). Alte Zellen liegen oft tiefer; dann VOLL in den Optionen eintragen oder auf den ersten FULL warten.
 
 ## Installation
 HACS → Benutzerdefinierte Repositories → `https://github.com/Darkwulf183/adaptive-solar-controller` (Kategorie Integration), herunterladen, Home Assistant neu starten.
