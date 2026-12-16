@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.10 dev2 (Teststand, nicht veröffentlicht)
+
+- **Fehlerbehebung dev1:** Im Modus Prädiktiv brach jeder Regelzyklus ab (`AttributeError: 'float' object has no attribute 'sources'`),
+  alle ASC-Sensoren waren „nicht verfügbar“. Ursache: Die Prognosemischung und die Lastmischung der schnellen Regelung hießen beide `blend`.
+  Umbenannt; neuer Test für einen prädiktiven Zyklus mit beiden Quellen. Sonst unverändert gegenüber dev1.
+
 ## 0.4.10 dev1 (Teststand, nicht veröffentlicht)
 
 - **Open-Meteo als zweite PV-Prognose:** Neben Forecast.Solar liest ASC jetzt optional Open-Meteo Solar Forecast

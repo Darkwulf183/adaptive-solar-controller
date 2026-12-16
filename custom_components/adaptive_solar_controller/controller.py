@@ -209,10 +209,10 @@ class AdaptiveController:
                                              snapshot.om_energy_remaining_kwh, snapshot.om_energy_tomorrow_kwh),
         }
         self.forecast.observe(now, snapshot.pv_w, readings)
-        blend = self.forecast.blend(readings)
-        forecast_trust, forecast_bias, forecast_reputation = blend.trust, blend.bias, blend.reputation
-        corrected_remaining = blend.remaining_kwh
-        corrected_tomorrow = blend.tomorrow_kwh
+        fc_blend = self.forecast.blend(readings)
+        forecast_trust, forecast_bias, forecast_reputation = fc_blend.trust, fc_blend.bias, fc_blend.reputation
+        corrected_remaining = fc_blend.remaining_kwh
+        corrected_tomorrow = fc_blend.tomorrow_kwh
 
         self.seasonal.observe_daily_total(now, snapshot.daily_production_kwh)
         seasonal_today, seasonal_tomorrow, seasonal_confidence = self.seasonal.today_and_tomorrow(now)
@@ -437,7 +437,7 @@ class AdaptiveController:
             forecast_bias=round(forecast_bias, 3), forecast_reputation=forecast_reputation,
             corrected_forecast_remaining_kwh=None if corrected_remaining is None else round(corrected_remaining, 3),
             corrected_forecast_tomorrow_kwh=None if corrected_tomorrow is None else round(corrected_tomorrow, 3),
-            forecast_sources=self._forecast_detail(blend.sources),
+            forecast_sources=self._forecast_detail(fc_blend.sources),
             seasonal_expected_today_kwh=None if seasonal_today is None else round(seasonal_today, 2),
             seasonal_expected_tomorrow_kwh=None if seasonal_tomorrow is None else round(seasonal_tomorrow, 2),
             seasonal_confidence=round(seasonal_confidence * 100.0, 1),

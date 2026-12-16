@@ -81,5 +81,25 @@ class Learning(unittest.TestCase):
         self.assertEqual(st.om_forecast_bias_ema, 1.0)
 
 
+
+class PredictiveCycle(unittest.TestCase):
+    """0.4.10 dev2: im Modus Prädiktiv überschrieb die Lastmischung die Prognosemischung (AttributeError)."""
+    def test_predictive_cycle_runs_with_both_sources(self):
+        ctl_mod = sys.modules[f"{PKG}.controller"]
+        st = storage.LearningState()
+        st.control_mode = "predictive"
+        ctl = ctl_mod.AdaptiveController(st)
+        ctl.learner.predict_load = lambda now, h: (500.0, 0.8, "usable")
+        now = datetime.now().astimezone()
+        snap = ctl_mod.PlantSnapshot(grid_w=400.0, pv_w=100.0, daily_production_kwh=0.5, battery_v=25.0, battery_a=0.0,
+                                     battery_w=0.0, inverter_output_w=100.0, target_w=100.0, battery_low_v=22.8, backup_w=0.0,
+                                     forecast_energy_remaining_kwh=0.5, forecast_energy_tomorrow_kwh=1.0,
+                                     om_energy_remaining_kwh=0.8, om_energy_tomorrow_kwh=2.0)
+        r = ctl.calculate(snap, now, 0.0, 200.0, 30.0, 100.0, 660.0)
+        self.assertEqual(r.mode, "predictive")
+        self.assertIn("open_meteo", r.forecast_sources)
+        self.assertIsNotNone(r.corrected_forecast_tomorrow_kwh)
+
+
 if __name__ == "__main__":
     unittest.main()
