@@ -371,12 +371,14 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
     // 0.4.10 dev1: zwei Prognosequellen, Planer rechnet mit dem Mischwert
     const srcCell = (id, d, u) => `<b class="click" data-e="${id}">${this.val(id, d, u)}</b>`;
     const srcRow = (l, f, o, d, u) => `<div class="srow"><span>${l}</span>${srcCell(f, d, u)}${srcCell(o, d, u)}</div>`;
+    const lim = (id) => { const n = this.num(id); return n !== null && (n <= 0.1505 || n >= 1.7995); };
+    const atLimit = [lim(c.fsBias) ? "Forecast.Solar" : "", lim(c.omBias) ? "Open-Meteo" : ""].filter(Boolean).join(" und ");
     const sources = this.card("Prognosequellen", `
       <div class="srow shead"><span></span><b>Forecast.Solar</b><b>Open-Meteo</b></div>
       ${srcRow("Morgen roh", c.fsTomorrowRaw, c.omTomorrowRaw, 2, "kWh")}
       ${srcRow("Morgen korrigiert", c.fsTomorrow, c.omTomorrow, 2, "kWh")}
       ${srcRow("Rest heute korrigiert", c.fsRemaining, c.omRemaining, 2, "kWh")}
-      ${srcRow("Korrekturfaktor", c.fsBias, c.omBias, 2, "")}
+      ${srcRow("Korrekturfaktor", c.fsBias, c.omBias, 2, "")}${atLimit ? `<div class="msub">${atLimit} am Anschlag (0,15 bzw. 1,8): Die Quelle liegt noch weiter daneben, als ASC korrigieren darf.</div>` : ""}
       ${srcRow("Vertrauen", c.fsTrust, c.omTrust, 0, "%")}
       ${srcRow("Gewicht", c.fsWeight, c.omWeight, 0, "%")}
       <div class="sep"></div>

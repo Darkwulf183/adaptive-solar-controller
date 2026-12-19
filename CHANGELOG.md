@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.10 dev3 (Teststand, nicht veröffentlicht)
+
+- **Unterer Anschlag des Korrekturfaktors 0,35 → 0,15** (beide Prognosequellen, oben bleibt 1,8). Forecast.Solar und Open-Meteo standen im
+  Dezember dauerhaft am Anschlag (echt z. B. 0,37 kWh bei 0,94/1,15 kWh Prognose am 18.12.). Gelernt wurde intern schon ohne Anschlag,
+  der neue Faktor gilt daher sofort. Folge: kleinere korrigierte Prognose, Planer plant im Winter vorsichtiger (mehr Reserve,
+  PV-Durchleitung eher). Risiko: Ein plötzlich sonniger Tag nach trüben Tagen wird kurz unterschätzt.
+- Panel (Prognosequellen): Hinweis, wenn ein Korrekturfaktor am Anschlag steht.
+
 ## 0.4.10 dev2 (Teststand, nicht veröffentlicht)
 
 - **Fehlerbehebung dev1:** Im Modus Prädiktiv brach jeder Regelzyklus ab (`AttributeError: 'float' object has no attribute 'sources'`),

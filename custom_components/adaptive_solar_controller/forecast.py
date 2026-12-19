@@ -13,6 +13,9 @@ SOURCE_OPEN_METEO = "open_meteo"
 # Präfix der Felder in LearningState. Forecast.Solar behält die alten Feldnamen (gelerntes bleibt erhalten).
 _PREFIX = {SOURCE_FORECAST_SOLAR: "forecast_", SOURCE_OPEN_METEO: "om_forecast_"}
 MIN_SOURCE_WEIGHT = 0.05
+# 0.4.10 dev3: Grenzen des Korrekturfaktors (unten vorher 0,35; beide Quellen standen im Winter dauerhaft am Anschlag)
+BIAS_MIN = 0.15
+BIAS_MAX = 1.8
 
 
 @dataclass
@@ -116,7 +119,7 @@ class _SourceLearner:
             reputation = "learning"
         else:
             reputation = "unknown"
-        return trust, max(0.35, min(1.8, bias)), reputation
+        return trust, max(BIAS_MIN, min(BIAS_MAX, bias)), reputation
 
 
 @dataclass

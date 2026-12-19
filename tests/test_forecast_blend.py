@@ -57,6 +57,14 @@ class Blend(unittest.TestCase):
         self.assertGreater(b.sources[OM]["weight"], b.sources[FS]["weight"])
 
 
+class BiasLimit(unittest.TestCase):
+    def test_lower_limit_is_015(self):
+        st, fl = learner(fs_bias=0.05)
+        self.assertAlmostEqual(fl.trust(FS)[1], 0.15)
+        st.forecast_bias_ema = 0.22
+        self.assertAlmostEqual(fl.trust(FS)[1], 0.22)
+
+
 class Learning(unittest.TestCase):
     def test_sources_learn_separately_and_by_day(self):
         st, fl = learner(fs_samples=0, fs_bias=1.0)
