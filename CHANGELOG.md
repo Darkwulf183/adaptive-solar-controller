@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.10 RC1
+
+(Zusammenfassung der Teststände dev1 bis dev3. Einzelheiten in den Abschnitten darunter.)
+
+- **Open-Meteo als zweite PV-Prognose (dev1):** Optional neben Forecast.Solar. Jede Quelle lernt eigenen Korrekturfaktor und eigenes
+  Vertrauen, der Planer rechnet mit einem nach Vertrauen gewichteten Mischwert. Fällt eine Quelle aus, zählt die andere, fallen beide aus,
+  der Saisonwert. Panel-Karte *Prognosequellen*, neue Sensoren und Recorder-Spalten je Quelle.
+- **Unterer Anschlag des Korrekturfaktors 0,35 → 0,15 (dev3):** Beide Quellen schätzten im Winter mehr als dreimal zu viel. Panel zeigt,
+  wenn ein Faktor am Anschlag steht.
+- Fehlerbehebung (dev2): Absturz im Modus Prädiktiv aus dev1.
+- Geprüft an der eigenen Anlage 16.–19.12.2026 (dev2): keine Fehler, Open-Meteo-Vertrauen 72–81 %, Gewicht rund 46 %.
+  dev3 wurde vor dem Release nicht an der Anlage getestet.
+
 ## 0.4.10 dev3 (Teststand, nicht veröffentlicht)
 
 - **Unterer Anschlag des Korrekturfaktors 0,35 → 0,15** (beide Prognosequellen, oben bleibt 1,8). Forecast.Solar und Open-Meteo standen im
