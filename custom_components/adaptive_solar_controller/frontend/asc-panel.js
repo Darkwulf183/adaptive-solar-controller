@@ -79,7 +79,10 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
   }
 
   /* ---------- Entities ---------- */
-  get cfg() { const E = this._pc?.entities || {}; return {
+  get cfg() { const E = this._pc?.entities || {};
+    // Ältere Installationen haben die IDs corrected_pv_energy_*, Neuinstallationen corrected_pv_forecast_*.
+    const pick = (alt, neu) => (this._hass?.states?.[alt] ? alt : neu);
+    return {
     mode:"select.adaptive_solar_controller_control_mode",chem:"select.adaptive_solar_controller_battery_chemistry",
     enabled:"switch.adaptive_solar_controller_controller_enabled",recorder:"switch.adaptive_solar_controller_14_day_flight_recorder",calibration:"switch.adaptive_solar_controller_battery_calibration",
     state:"sensor.adaptive_solar_controller_controller_state",reason:"sensor.adaptive_solar_controller_blocked_reason",grid:E.grid,target:E.target,
@@ -100,7 +103,8 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
     reboundBins:"sensor.adaptive_solar_controller_rebound_valid_power_bins",reboundSag:"sensor.adaptive_solar_controller_rebound_predicted_voltage_sag",
     lowPhase:"sensor.adaptive_solar_controller_low_recovery_phase",lowRemaining:"sensor.adaptive_solar_controller_low_recovery_remaining",
     measureQuality:"sensor.adaptive_solar_controller_battery_measurement_quality",seasonalToday:"sensor.adaptive_solar_controller_seasonal_expected_pv_today",
-    fcTomorrow:"sensor.adaptive_solar_controller_corrected_pv_energy_tomorrow",fcRemaining:"sensor.adaptive_solar_controller_corrected_pv_energy_remaining_today",
+    fcTomorrow:pick("sensor.adaptive_solar_controller_corrected_pv_energy_tomorrow","sensor.adaptive_solar_controller_corrected_pv_forecast_tomorrow"),
+    fcRemaining:pick("sensor.adaptive_solar_controller_corrected_pv_energy_remaining_today","sensor.adaptive_solar_controller_corrected_pv_forecast_remaining_today"),
     fsTrust:"sensor.adaptive_solar_controller_forecast_solar_trust",fsWeight:"sensor.adaptive_solar_controller_forecast_solar_weight",fsBias:"sensor.adaptive_solar_controller_forecast_solar_correction_factor",
     fsRemaining:"sensor.adaptive_solar_controller_forecast_solar_remaining_today",fsTomorrow:"sensor.adaptive_solar_controller_forecast_solar_tomorrow",fsTomorrowRaw:"sensor.adaptive_solar_controller_forecast_solar_tomorrow_raw",
     omTrust:"sensor.adaptive_solar_controller_open_meteo_trust",omWeight:"sensor.adaptive_solar_controller_open_meteo_weight",omBias:"sensor.adaptive_solar_controller_open_meteo_correction_factor",

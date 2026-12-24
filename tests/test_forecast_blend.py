@@ -56,6 +56,14 @@ class Blend(unittest.TestCase):
         b = fl.blend({FS: R(None, 1.0, 0.5, 1.0), OM: R(None, 1.0, 0.5, 1.0)})
         self.assertGreater(b.sources[OM]["weight"], b.sources[FS]["weight"])
 
+    def test_trust_counts_only_sources_with_tomorrow_value(self):
+        """Morgen kommt nur von der ungelernten Quelle: das Vertrauen der anderen darf nicht dafür gelten."""
+        st, fl = learner()
+        b = fl.blend({FS: R(None, 1.0, 0.5, None), OM: R(None, 2.0, 1.0, 3.0)})
+        self.assertAlmostEqual(b.trust, fl.trust(OM)[0])
+        b = fl.blend({FS: R(None, 1.0, 0.5, None), OM: R(None, 2.0, 1.0, None)})
+        self.assertGreater(b.trust, 0.0)
+
 
 class BiasLimit(unittest.TestCase):
     def test_lower_limit_is_015(self):

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.11 dev1 (Teststand, nicht veröffentlicht)
+
+- **Prognosefeld leeren:** Ein in den Optionen geleertes Prognosefeld bleibt jetzt wirklich leer. Bisher setzte Home Assistant beim
+  Absenden den alten Sensor wieder ein.
+- **Vertrauen im Mischwert:** Es zählen nur noch Quellen, die einen Wert für morgen liefern. Bisher konnte der Planer dem Wert einer
+  ungelernten Quelle zu stark glauben. Liefern beide Quellen einen Wert für morgen, ändert sich nichts.
+- **Panel (Prognosequellen):** Die beiden Mischwert-Zeilen finden die Sensoren auch bei Neuinstallationen (`corrected_pv_forecast_*`),
+  ältere Installationen (`corrected_pv_energy_*`) laufen weiter.
+
 ## 0.4.10 RC1
 
 (Zusammenfassung der Teststände dev1 bis dev3. Einzelheiten in den Abschnitten darunter.)

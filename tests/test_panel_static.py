@@ -44,6 +44,11 @@ class PanelStaticTests(unittest.TestCase):
                        "sensor.adaptive_solar_controller_inverter_switch_status"):
             self.assertIn(needle, JS)
 
+    def test_blended_forecast_rows_know_old_and_new_entity_ids(self):
+        for tail in ("tomorrow", "remaining_today"):
+            self.assertIn(f'"sensor.adaptive_solar_controller_corrected_pv_energy_{tail}"', JS)
+            self.assertIn(f'"sensor.adaptive_solar_controller_corrected_pv_forecast_{tail}"', JS)
+
 
 class PanelConfigTests(unittest.TestCase):
     def test_configured_entities_are_passed_through(self):

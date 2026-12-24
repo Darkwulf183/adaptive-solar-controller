@@ -206,7 +206,9 @@ class SolarForecastLearner:
             return sum(w * v for w, v in vals) / sum(w for w, _ in vals)
 
         if active:
-            trust = sum(detail[n]["weight"] * detail[n]["trust"] for n in active)
+            # Der Planer gewichtet mit dem Vertrauen vor allem den Wert für morgen: nur Quellen zählen, die ihn liefern.
+            basis = [n for n in active if detail[n]["tomorrow_kwh"] is not None] or active
+            trust = sum(raw_w[n] * detail[n]["trust"] for n in basis) / sum(raw_w[n] for n in basis)
             bias = sum(detail[n]["weight"] * detail[n]["bias"] for n in active)
             reputation = detail[max(active, key=lambda n: detail[n]["weight"])]["reputation"]
         else:

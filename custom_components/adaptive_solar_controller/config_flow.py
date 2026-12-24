@@ -78,8 +78,11 @@ def _schema(values: dict | None = None) -> vol.Schema:
     _notify = values.get(CONF_NOTIFY_SERVICE, DEFAULTS.get(CONF_NOTIFY_SERVICE, ""))
     schema[vol.Optional(CONF_NOTIFY_SERVICE, default=_notify or "")] = selector.TextSelector()
 
+    # Vorschlag statt default: ein default würde beim Absenden für ein geleertes Feld wieder eingesetzt.
     for key in FORECAST_FIELDS:
-        _optional_entity(schema, key, values)
+        value = values.get(key, DEFAULTS.get(key, ""))
+        field = vol.Optional(key, description={"suggested_value": value}) if value else vol.Optional(key)
+        schema[field] = _entity_selector("sensor")
 
     schema[
         vol.Required(CONF_GRID_TARGET, default=values.get(CONF_GRID_TARGET, DEFAULTS[CONF_GRID_TARGET]))
