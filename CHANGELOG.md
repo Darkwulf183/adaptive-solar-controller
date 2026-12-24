@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.11 RC1
+
+(Zusammenfassung der Teststände dev1 und dev2. Einzelheiten in den Abschnitten darunter.)
+
+- **Neuer Schalter „Hand-Vorrang“ (dev2, Standard aus):** Damit bleibt ein Haupt-Wechselrichter, der schon vor einer Notabschaltung von
+  Hand aus war, auch nach dem nächsten FULL aus.
+- **Drei Korrekturen (dev1):** Geleertes Prognosefeld bleibt leer, Vertrauen im Mischwert zählt nur Quellen mit einem Wert für morgen,
+  Panel findet die Mischwert-Sensoren auch bei Neuinstallationen.
+- Geprüft mit simulierten Tests. Beide Teststände liefen vor dem Release nicht an einer echten Anlage.
+
 ## 0.4.11 dev2 (Teststand, nicht veröffentlicht)
 
 - **Neuer Schalter „Hand-Vorrang“ (Standard aus):** Ist er an und war der Haupt-Wechselrichter schon vor der Notabschaltung aus, ohne dass
