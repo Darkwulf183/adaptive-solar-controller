@@ -46,7 +46,7 @@ Alles liegt in `custom_components/adaptive_solar_controller/`.
 
 ## Regeln für den Schutz
 
-- ASC schaltet nur ein, wofür es eine Besitzmarke hat. FULL-Sperre, Notstrom-Vorsorge, PV-Durchleitung, Backup-Wechselrichter und Hauptschalter speichern sie vor dem Ausschalten. Ausnahme Notabschaltung: Den Haupt-Wechselrichter übernimmt ASC erst beim Erholen, wenn sein Schalter dann aus ist, also auch, wenn er schon vorher von Hand aus war.
+- ASC schaltet nur ein, wofür es eine Besitzmarke hat. FULL-Sperre, Notstrom-Vorsorge, PV-Durchleitung, Backup-Wechselrichter und Hauptschalter speichern sie vor dem Ausschalten. Ausnahme Notabschaltung: Den Haupt-Wechselrichter übernimmt ASC erst beim Erholen, wenn sein Schalter dann aus ist, also auch, wenn er schon vorher von Hand aus war. Mit dem Schalter „Hand-Vorrang“ (`manual_off_priority_enabled`, Standard aus) gibt ASC ihn in diesem Fall beim FULL frei, ohne einzuschalten. Gehalten wird bis dahin trotzdem, weil sonst der Backup-Wechselrichter zu früh anginge.
 - Einschalten von Hand hat Vorrang, aber nicht beim Haupt-Wechselrichter, solange die Notabschaltung verriegelt ist: Dann schaltet ASC ihn sofort wieder aus. Das nicht aufweichen. Auch die FULL-Sperre greift im nächsten Zyklus wieder, solange sie nötig ist.
 - Nach einer Notabschaltung schaltet ASC den Haupt-Wechselrichter erst wieder ein, wenn ein FULL-Anker bestätigt ist, der neuer als die Abschaltung ist. Der Backup-Wechselrichter wartet mit, solange ASC den Haupt-Wechselrichter hält. Der Hauptschalter geht schon beim Erholen wieder an (≥ Grenze + 0,8 V bei ≥ 0,5 A Ladestrom), kommt ein Wechselrichter dabei „an“ hoch, schaltet ASC ihn wieder aus.
 - Ein ungültiger Sensor ist `None`, nie 0 V.

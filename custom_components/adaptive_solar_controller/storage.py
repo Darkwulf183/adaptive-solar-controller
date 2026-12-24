@@ -227,6 +227,11 @@ class LearningState:
     inverter_full_lock_owned: bool = False
     emergency_reserve_enabled: bool = False  # v0.4.8 Notstrom-Vorsorge (manual switch)
     inverter_full_lock_entity: str = ""
+    # v0.4.11 dev2: Hand-Vorrang. Marke: Haupt-WR war beim Auslösen der Notabschaltung aus, aber nicht durch ASC.
+    manual_off_priority_enabled: bool = False
+    cutoff_inverter_manual_off: bool = False
+    # Letzter Abschaltbefehl kam von ASC. Gilt auch ohne Besitzmarke, bis der Haupt-WR wieder "an" gesehen wurde.
+    inverter_off_by_asc: bool = False
     # v0.4.9 dev5: Tagesmodus PV-Durchleitung
     day_mode: str = "normal"
     day_mode_day: str = ""

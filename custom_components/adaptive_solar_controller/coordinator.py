@@ -56,6 +56,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
         self._last_cutoff_status = "ok"
         self._cutoff_notified = False
         self._emergency_manual_on = False
+        self._inverter_last_state: str | None = None
         self._pt_off = switch_confirm.SwitchOffTracker()
         self._pt_manual_on = False
         self._pt_last_on_cmd: float | None = None
@@ -462,6 +463,12 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
         except Exception:
             _LOGGER.exception("ASC phone notification via %s failed", target)
 
+    def _inverter_off_by_hand(self) -> bool:
+        """Main inverter is off, but not switched off by ASC (last known state while it is unreachable)."""
+        state = self.controller.state
+        return (getattr(self, "_inverter_last_state", None) == "off" and not state.inverter_off_by_asc
+                and not state.inverter_full_lock_owned and not state.passthrough_switch_owned)
+
     async def _async_manage_cutoff(self, battery_v: float | None, battery_a: float | None, inverter_w: float | None) -> str:
         """Stop output on hard undervoltage, with debounce, hysteresis and ownership.
 
@@ -476,6 +483,14 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             emergency_floor = state.emergency_terminal_voltage_v
             invalid_voltage = battery_v is None or not math.isfinite(battery_v)
             current = battery_a if battery_a is not None and math.isfinite(battery_a) else 0.0
+
+            inverter_id = self.cfg.get(CONF_INVERTER_POWER_SWITCH) or ""
+            if inverter_id and inverter_id != self.cfg.get(CONF_SOLAR_ENABLE) and self._sw(inverter_id) in ("on", "off"):
+                self._inverter_last_state = self._sw(inverter_id)
+                if (state.inverter_off_by_asc and self._inverter_last_state == "on"
+                        and not self._cutoff_latched and not state.inverter_full_lock_owned):
+                    state.inverter_off_by_asc = False  # really on again: a later "off" is not ours
+                    await self.store.async_save(state)
 
             relaxed_lower_v = None
             self._last_credit_v = None
@@ -495,9 +510,15 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
                 self._cutoff_latched = True
                 state.hard_cutoff_latched = True
                 state.cutoff_full_required_ts = time.time()
+                # Hand-Vorrang: a second trip while ASC still holds the inverter keeps the earlier marker.
+                if not state.inverter_full_lock_owned:
+                    state.cutoff_inverter_manual_off = self._inverter_off_by_hand()
+                stays_off = state.manual_off_priority_enabled and state.cutoff_inverter_manual_off
                 await self.store.async_save(state)
                 await self._async_notify(
                     "ASC: Notabschaltung",
+                    f"Batterie-Notabschaltung ausgelöst bei {battery_v:.2f} V. Der Wechselrichter war schon von Hand aus "
+                    "und bleibt wegen Hand-Vorrang auch nach dem nächsten FULL aus." if stays_off and not invalid_voltage else
                     f"Batterie-Notabschaltung ausgelöst bei {battery_v:.2f} V. Der Wechselrichter wird abgeschaltet "
                     "und geht erst nach einem neuen FULL wieder an." if not invalid_voltage else
                     "Batterie-Notabschaltung ausgelöst (Spannungssensor ungültig). Der Wechselrichter wird abgeschaltet.",
@@ -528,6 +549,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
                     await self.store.async_save(state)
                     return "recovered_wait_for_full"
                 state.cutoff_full_required_ts = None
+                state.cutoff_inverter_manual_off = False
                 await self.store.async_save(state)
                 return "recovered_manual_reenable_if_needed"
 
@@ -562,6 +584,10 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
                 return "cutoff_latched"
             if observed == switch_confirm.PENDING:
                 return "cutoff_switch_off_pending"
+            # On at or after the trip: from here on ASC is the one switching it off (saved after the command).
+            marker_changed = state.cutoff_inverter_manual_off or not state.inverter_off_by_asc
+            state.cutoff_inverter_manual_off = False
+            state.inverter_off_by_asc = True
             try:
                 await self.hass.services.async_call("switch", "turn_off", {"entity_id": entity_id}, blocking=True)
             except Exception:
@@ -569,6 +595,8 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
                 self._cutoff_off.sent(now)
                 return "cutoff_switch_error"
             self._cutoff_off.sent(now)
+            if marker_changed:
+                await self.store.async_save(state)
             if self._cutoff_off.unconfirmed:
                 persistent_notification.async_create(
                     self.hass,
@@ -651,6 +679,9 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             _LOGGER.exception("ASC could not turn off inverter %s", entity_id)
             return "turn_off_failed"
         self._lock_off.sent(now)
+        if not self.controller.state.inverter_off_by_asc:
+            self.controller.state.inverter_off_by_asc = True
+            await self.store.async_save(self.controller.state)
         if self._lock_off.unconfirmed:
             persistent_notification.async_create(
                 self.hass,
@@ -682,6 +713,8 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
                 _LOGGER.warning("ASC FULL lock: switch changed from %r to %s (%s)", previous_entity, entity_id, outcome)
                 state.inverter_full_lock_owned = new_owned
                 state.inverter_full_lock_entity = new_entity
+                if not new_owned:
+                    state.cutoff_inverter_manual_off = False
                 await self.store.async_save(state)
                 return outcome
             return PENDING
@@ -705,6 +738,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
                         # No open switch-off command of ours: someone switched it on manually.
                         state.inverter_full_lock_owned = False
                         state.inverter_full_lock_entity = ""
+                        state.cutoff_inverter_manual_off = False
                         state.cutoff_full_required_ts = None
                         await self.store.async_save(state)
                         return "manual_override_on"
@@ -725,6 +759,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             if result == "turn_off_failed":
                 state.inverter_full_lock_owned = False
                 state.inverter_full_lock_entity = ""
+                state.cutoff_inverter_manual_off = False
                 await self.store.async_save(state)
             return result
         if not owned:
@@ -738,6 +773,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
         if switch.state == "on":
             state.inverter_full_lock_owned = False
             state.inverter_full_lock_entity = ""
+            state.cutoff_inverter_manual_off = False
             state.cutoff_full_required_ts = None
             await self.store.async_save(state)
             return "already_on_release"
@@ -750,6 +786,19 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
         # After a battery cutoff only a FULL anchor NEWER than the cutoff may release the switch.
         if state.cutoff_full_required_ts and float(full_ts) <= float(state.cutoff_full_required_ts):
             return "awaiting_full_after_cutoff"
+        if state.manual_off_priority_enabled and state.cutoff_inverter_manual_off:
+            # Hand-Vorrang: it was already off by hand before the cutoff. Give up the hold, switch nothing.
+            state.inverter_full_lock_owned = False
+            state.inverter_full_lock_entity = ""
+            state.cutoff_full_required_ts = None
+            state.cutoff_inverter_manual_off = False
+            state.inverter_off_by_asc = False
+            await self.store.async_save(state)
+            await self._async_notify("ASC: Wechselrichter bleibt aus",
+                                     "Neuer FULL bestätigt. Der Wechselrichter war schon vor der Notabschaltung von Hand aus "
+                                     "und bleibt wegen Hand-Vorrang aus. Bitte bei Bedarf selbst einschalten.",
+                                     "asc_cutoff_resume")
+            return "manual_off_kept"
         try:
             await self.hass.services.async_call("switch", "turn_on", {"entity_id": entity_id}, blocking=True)
         except Exception:
@@ -757,6 +806,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
             return "turn_on_failed"
         state.inverter_full_lock_owned = False
         state.inverter_full_lock_entity = ""
+        state.cutoff_inverter_manual_off = False
         was_cutoff = state.cutoff_full_required_ts is not None
         state.cutoff_full_required_ts = None
         await self.store.async_save(state)
@@ -786,6 +836,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
                     self._emergency_manual_on = True  # somebody (you) switched it on on purpose
                     state.inverter_full_lock_owned = False
                     state.inverter_full_lock_entity = ""
+                    state.cutoff_inverter_manual_off = False
                     await self.store.async_save(state)
                     return "emergency_manual_on"
                 if observed == switch_confirm.PENDING:
@@ -805,6 +856,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
         if result == "turn_off_failed":
             state.inverter_full_lock_owned = False
             state.inverter_full_lock_entity = ""
+            state.cutoff_inverter_manual_off = False
             await self.store.async_save(state)
         return result
 
@@ -893,6 +945,12 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator[dict]):
     async def async_set_passthrough_auto(self, enabled: bool) -> None:
         state = self.controller.state
         state.passthrough_auto_enabled = bool(enabled)
+        await self.store.async_save(state)
+        await self.async_request_refresh()
+
+    async def async_set_manual_off_priority(self, enabled: bool) -> None:
+        state = self.controller.state
+        state.manual_off_priority_enabled = bool(enabled)
         await self.store.async_save(state)
         await self.async_request_refresh()
 

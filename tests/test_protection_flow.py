@@ -379,6 +379,132 @@ class CutoffRecoveryFlow(unittest.TestCase):
         self.assertIsNone(c.controller.state.cutoff_full_required_ts)
 
 
+class ManualOffPriorityFlow(unittest.TestCase):
+    """Hand-Vorrang: vor der Notabschaltung von Hand aus -> bleibt nach FULL aus (nur mit Schalter an)."""
+    def setUp(self):
+        self.clock = Clock()
+        self._orig = coord_mod.time.monotonic
+        coord_mod.time.monotonic = self.clock
+        NOTES.created.clear(); NOTES.dismissed.clear()
+
+    def tearDown(self): coord_mod.time.monotonic = self._orig
+
+    def make(self, switch="off", priority=True):
+        c = make(switch)
+        c.controller.mode = "adaptive"
+        c.controller.state.manual_off_priority_enabled = priority
+        c.cfg["backup_inverter_switch"] = "switch.ez1_power"
+        c.hass.set("switch.ez1_power", "on")
+        return c
+
+    def cycle(self, c, v=22.5, a=-5.0):
+        r = run(c._async_manage_cutoff(v, a, 300.0))
+        run(c._async_manage_extra_switches())
+        self.clock.advance(10)
+        return r
+
+    def trip(self, c):
+        for _ in range(5): self.cycle(c)
+        self.assertTrue(c._cutoff_latched)
+
+    def full(self, c):
+        st = c.controller.state
+        st.cutoff_full_required_ts = coord_mod.time.time() - 20000
+        st.last_full_anchor_ts = coord_mod.time.time() - 4000
+        return run(c._async_manage_full_lock("lead_post_full", "adaptive"))
+
+    def ons(self, c): return [x[2] for x in c.hass.calls if x[1] == "turn_on"]
+
+    def test_default_is_off_and_survives_old_storage(self):
+        st = storage.LearningState.from_dict({})
+        self.assertFalse(st.manual_off_priority_enabled)
+        self.assertFalse(st.cutoff_inverter_manual_off)
+
+    def test_hand_off_stays_off_and_backup_waits_for_full(self):
+        c = self.make(); self.trip(c)
+        self.assertEqual(self.cycle(c, 24.0, 3.0), "recovered_wait_for_full")
+        self.cycle(c, 24.0, 3.0)
+        self.assertEqual(self.ons(c), [])                      # Backup nicht schon beim Erholen
+        self.assertEqual(self.full(c), "manual_off_kept")
+        self.assertIn("asc_cutoff_resume", NOTES.created)
+        self.cycle(c, 26.0, 3.0)
+        self.assertEqual(self.ons(c), ["switch.ez1_power"])
+        st = c.controller.state
+        self.assertEqual((st.inverter_full_lock_owned, st.cutoff_full_required_ts, st.cutoff_inverter_manual_off), (False, None, False))
+        self.assertEqual(run(c._async_manage_full_lock("lead_post_full", "adaptive")), "no_lock")
+
+    def test_switch_off_keeps_todays_behaviour(self):
+        c = self.make(priority=False); self.trip(c); self.cycle(c, 24.0, 3.0)
+        self.assertEqual(self.full(c), "turn_on_sent")
+        self.assertFalse(c.controller.state.cutoff_inverter_manual_off)
+
+    def test_position_at_full_counts(self):
+        c = self.make(priority=False); self.trip(c); self.cycle(c, 24.0, 3.0)
+        c.controller.state.manual_off_priority_enabled = True
+        self.assertEqual(self.full(c), "manual_off_kept")
+
+    def test_switched_off_by_asc_returns(self):
+        c = self.make("on"); self.trip(c); self.cycle(c, 24.0, 3.0)
+        self.assertEqual(self.full(c), "turn_on_sent")
+
+    def test_off_by_lock_or_passthrough_is_not_by_hand(self):
+        for field in ("inverter_full_lock_owned", "passthrough_switch_owned"):
+            c = self.make(); setattr(c.controller.state, field, True)
+            c.controller.state.inverter_full_lock_entity = SWITCH
+            self.trip(c); self.cycle(c, 24.0, 3.0)
+            self.assertEqual(self.full(c), "turn_on_sent", field)
+
+    def test_second_trip_while_waiting_keeps_the_marker(self):
+        c = self.make(); self.trip(c); self.cycle(c, 24.0, 3.0)
+        self.trip(c); self.cycle(c, 24.0, 3.0)
+        self.assertEqual(self.full(c), "manual_off_kept")
+
+    def test_switched_on_during_cutoff_is_switched_off_by_asc_and_returns(self):
+        c = self.make(); self.trip(c)
+        c.hass.set(SWITCH, "on")
+        self.cycle(c)
+        self.assertEqual(c.hass.get(SWITCH).state, "off")
+        self.cycle(c, 24.0, 3.0)
+        self.assertEqual(self.full(c), "turn_on_sent")
+
+    def test_changed_switch_that_is_on_drops_the_marker(self):
+        c = self.make(); self.trip(c); self.cycle(c, 24.0, 3.0)
+        c.controller.state.inverter_full_lock_entity = OLD
+        c.hass.set(SWITCH, "on")
+        self.assertEqual(run(c._async_manage_full_lock("lead_post_full", "adaptive")), "stale_owner_released")
+        self.assertFalse(c.controller.state.cutoff_inverter_manual_off)
+
+    def test_own_switch_off_is_not_by_hand_after_unreachable_recovery(self):
+        c = self.make("on"); self.trip(c)
+        c.hass.set(SWITCH, "unavailable")                      # beim Erholen nicht erreichbar: keine Besitzmarke
+        self.assertEqual(self.cycle(c, 24.0, 3.0), "recovered_manual_reenable_if_needed")
+        c.hass.set(SWITCH, "off")
+        self.trip(c); self.cycle(c, 24.0, 3.0)
+        self.assertEqual(self.full(c), "turn_on_sent")
+
+    def test_lost_turn_on_after_full_is_not_by_hand(self):
+        c = self.make("on"); self.trip(c); self.cycle(c, 24.0, 3.0)
+        self.assertEqual(self.full(c), "turn_on_sent")         # FakeHass führt turn_on nicht aus: bleibt "off"
+        self.trip(c); self.cycle(c, 24.0, 3.0)
+        self.assertEqual(self.full(c), "turn_on_sent")
+
+    def test_off_by_hand_after_asc_released_it_counts_as_by_hand(self):
+        c = self.make("on"); self.trip(c); self.cycle(c, 24.0, 3.0); self.full(c)
+        c.hass.set(SWITCH, "on"); self.cycle(c, 25.5)
+        c.hass.set(SWITCH, "off"); self.trip(c); self.cycle(c, 24.0, 3.0)
+        self.assertEqual(self.full(c), "manual_off_kept")
+
+    def test_unreachable_uses_last_known_state(self):
+        for last, expected in (("off", "manual_off_kept"), ("on", "turn_on_sent"), (None, "turn_on_sent")):
+            c = self.make(last or "unavailable")
+            self.cycle(c, 25.5)
+            c.hass.set(SWITCH, "unavailable")
+            self.trip(c)
+            c.hass.set(SWITCH, "off")
+            self.cycle(c, 24.0, 3.0)
+            self.assertEqual(self.full(c), expected, last)
+
+
 class TrackerUnit(unittest.TestCase):
     def test_states(self):
         t = switch_confirm.SwitchOffTracker(confirm_after_s=15, alert_after_attempts=3)

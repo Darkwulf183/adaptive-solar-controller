@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.11 dev2 (Teststand, nicht veröffentlicht)
+
+- **Neuer Schalter „Hand-Vorrang“ (Standard aus):** Ist er an und war der Haupt-Wechselrichter schon vor der Notabschaltung aus, ohne dass
+  ASC ihn ausgeschaltet hat, bleibt er auch nach dem nächsten FULL aus. Dazu kommt eine Meldung. Ist er aus, bleibt alles wie bisher.
+  Es zählt die Stellung beim FULL.
+- Der Backup-Wechselrichter wartet in beiden Fällen bis zum FULL. Abschaltgrenze, Notabschaltung und FULL-Sperre sind unverändert.
+- Grenzen: Auch eine Automation oder die Hersteller-App zählt als Hand. Ist der Wechselrichter beim Auslösen nicht erreichbar, gilt sein
+  letzter bekannter Zustand, ohne bekannten Zustand schaltet ASC wie bisher wieder ein.
+
 ## 0.4.11 dev1 (Teststand, nicht veröffentlicht)
 
 - **Prognosefeld leeren:** Ein in den Optionen geleertes Prognosefeld bleibt jetzt wirklich leer. Bisher setzte Home Assistant beim

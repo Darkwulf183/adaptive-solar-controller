@@ -17,6 +17,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         BatteryCalibrationSwitch(c, entry),
         EmergencyReserveSwitch(c, entry),
         PassthroughAutoSwitch(c, entry),
+        ManualOffPrioritySwitch(c, entry),
     ])
 
 
@@ -76,3 +77,13 @@ class PassthroughAutoSwitch(_BaseSwitch):
     def is_on(self): return self.coordinator.controller.state.passthrough_auto_enabled
     async def async_turn_on(self, **kwargs): await self.coordinator.async_set_passthrough_auto(True); self.async_write_ha_state()
     async def async_turn_off(self, **kwargs): await self.coordinator.async_set_passthrough_auto(False); self.async_write_ha_state()
+
+
+class ManualOffPrioritySwitch(_BaseSwitch):
+    """Hand-Vorrang: ein vor der Notabschaltung von Hand ausgeschalteter Haupt-WR bleibt nach FULL aus (Standard aus)."""
+    _attr_name = "Manual off priority"; _attr_icon = "mdi:hand-back-right-outline"
+    def __init__(self, coordinator, entry): super().__init__(coordinator, entry, "manual_off_priority")
+    @property
+    def is_on(self): return self.coordinator.controller.state.manual_off_priority_enabled
+    async def async_turn_on(self, **kwargs): await self.coordinator.async_set_manual_off_priority(True); self.async_write_ha_state()
+    async def async_turn_off(self, **kwargs): await self.coordinator.async_set_manual_off_priority(False); self.async_write_ha_state()

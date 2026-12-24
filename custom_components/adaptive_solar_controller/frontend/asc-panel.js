@@ -41,7 +41,7 @@ const T = {
   owner_switch_pending: "Schalter wird geprüft", config_changed_manual_recovery: "Konfiguration geändert",
   emergency_off: "Notstrom: Wechselrichter aus", emergency_turn_off_confirmed: "Notstrom: Abschaltung bestätigt", emergency_turn_off_pending: "Notstrom: Abschaltung läuft",
   emergency_already_off: "Notstrom: bereits aus", emergency_manual_on: "Notstrom: von Hand eingeschaltet",
-  recovered_wait_for_full: "Erholt – Wechselrichter geht nach neuem FULL wieder an", awaiting_full_after_cutoff: "Wartet auf neues FULL nach Notabschaltung",
+  recovered_wait_for_full: "Erholt – wartet auf neues FULL", manual_off_kept: "Bleibt aus (Hand-Vorrang)", awaiting_full_after_cutoff: "Wartet auf neues FULL nach Notabschaltung",
   recovered_manual_reenable_if_needed: "Erholt – Wechselrichter ggf. manuell einschalten",
   normal: "Normal", pv_passthrough: "PV-Durchleitung", pv_passthrough_day: "PV-Durchleitung (Akku bleibt voll)", not_decided: "Noch nicht entschieden",
   auto_off: "Automatik aus", calibration: "Kalibrierung", emergency_reserve_priority: "Notstrom-Vorsorge hat Vorrang",
@@ -114,7 +114,7 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
     lowStatus:"sensor.adaptive_solar_controller_low_recovery_status",lowStep:"sensor.adaptive_solar_controller_low_recovery_step",lowRuns:"sensor.adaptive_solar_controller_low_recovery_successful_runs",
     historyDays:"sensor.adaptive_solar_controller_seasonal_history_days",
     battery:E.battery,current:E.current,pv:E.pv,invSw:E.invSwitch,ez1Sw:E.ez1Switch,mainSw:E.mainSwitch,events:"sensor.adaptive_solar_controller_asc_event_marker",flight:"sensor.adaptive_solar_controller_flight_recorder_file",
-    switchStatus:"sensor.adaptive_solar_controller_inverter_switch_status",emergency:"switch.adaptive_solar_controller_emergency_power_reserve",ptAuto:"switch.adaptive_solar_controller_pv_passthrough_automatic",dayMode:"sensor.adaptive_solar_controller_day_mode",dayModeReason:"sensor.adaptive_solar_controller_day_mode_reason",ptLimit:"sensor.adaptive_solar_controller_pv_passthrough_limit",ptSwitch:"sensor.adaptive_solar_controller_pv_passthrough_switch_status",backupSwitch:"sensor.adaptive_solar_controller_backup_inverter_switch_status",mainSwitch:"sensor.adaptive_solar_controller_main_switch_status",mainReason:"sensor.adaptive_solar_controller_main_switch_reason",outages:"sensor.adaptive_solar_controller_inverter_switch_outages_72h",resetFull:"button.adaptive_solar_controller_reset_learned_full_charge_voltage",fullVoltage:"sensor.adaptive_solar_controller_learned_full_charge_voltage",
+    switchStatus:"sensor.adaptive_solar_controller_inverter_switch_status",emergency:"switch.adaptive_solar_controller_emergency_power_reserve",ptAuto:"switch.adaptive_solar_controller_pv_passthrough_automatic",handOff:"switch.adaptive_solar_controller_manual_off_priority",dayMode:"sensor.adaptive_solar_controller_day_mode",dayModeReason:"sensor.adaptive_solar_controller_day_mode_reason",ptLimit:"sensor.adaptive_solar_controller_pv_passthrough_limit",ptSwitch:"sensor.adaptive_solar_controller_pv_passthrough_switch_status",backupSwitch:"sensor.adaptive_solar_controller_backup_inverter_switch_status",mainSwitch:"sensor.adaptive_solar_controller_main_switch_status",mainReason:"sensor.adaptive_solar_controller_main_switch_reason",outages:"sensor.adaptive_solar_controller_inverter_switch_outages_72h",resetFull:"button.adaptive_solar_controller_reset_learned_full_charge_voltage",fullVoltage:"sensor.adaptive_solar_controller_learned_full_charge_voltage",
     passiveWeight:"sensor.adaptive_solar_controller_passive_pv_active_weight",passiveFactor:"sensor.adaptive_solar_controller_passive_pv_learn_factor",
     passiveErr:"sensor.adaptive_solar_controller_passive_pv_error",seasonalErr:"sensor.adaptive_solar_controller_seasonal_pv_error",blendTomorrow:"sensor.adaptive_solar_controller_blended_pv_expectation_tomorrow",
     restFull:"sensor.adaptive_solar_controller_rest_voltage_curve_full",restEmpty:"sensor.adaptive_solar_controller_rest_voltage_curve_empty",restSrc:"sensor.adaptive_solar_controller_rest_voltage_curve_source",
@@ -472,7 +472,7 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
   }
 
   tabControl() {
-    const c = this.cfg, mode = String(this.raw(c.mode)), chem = String(this.raw(c.chem)), rec = this.raw(c.recorder) === "on", cal = this.raw(c.calibration) === "on", emg = this.raw(c.emergency) === "on", pta = this.raw(c.ptAuto) === "on";
+    const c = this.cfg, mode = String(this.raw(c.mode)), chem = String(this.raw(c.chem)), rec = this.raw(c.recorder) === "on", cal = this.raw(c.calibration) === "on", emg = this.raw(c.emergency) === "on", pta = this.raw(c.ptAuto) === "on", hnd = this.raw(c.handOff) === "on";
     const ctrl = this.card("Regelung", `
       <div class="lbl">Modus</div>${this.seg([["off", "Aus"], ["monitor", "Monitor"], ["adaptive", "Adaptiv"], ["predictive", "Prädiktiv"]], mode, "data-m")}
       <div class="lbl">Batteriechemie</div>${this.seg([["lead_acid", "Blei-Säure"], ["lifepo4", "LiFePO₄"]], chem, "data-c")}
@@ -485,6 +485,7 @@ class AdaptiveSolarControllerPanel extends HTMLElement {
     const hw = [["Haupt-Wechselrichter", c.invSw, c.switchStatus], ["Backup-Wechselrichter (EZ1)", c.ez1Sw, c.backupSwitch], ["Hauptschalter (trennt die Wechselrichter)", c.mainSw, c.mainSwitch]]
       .filter(([, id]) => id).map(([l, id, st]) => this.hwTog(l, id, st)).join("");
     const manual = this.card("Wechselrichter von Hand schalten", hw ? `${hw}
+      ${c.invSw ? this.tog("Hand-Vorrang", hnd ? "Haupt-Wechselrichter, der vor einer Notabschaltung von Hand aus war, bleibt auch nach dem nächsten FULL aus" : "Aus – nach einer Notabschaltung schaltet ASC den Haupt-Wechselrichter beim nächsten FULL immer wieder ein", c.handOff, hnd) : ""}
       <p class="hint">ASC erkennt Schalten von Hand und respektiert es. Was ASC selbst ausgeschaltet hat, schaltet es nur wieder ein, wenn du nicht eingegriffen hast.</p>`
       : `<p class="hint">Keine Schalter konfiguriert (Integration → Optionen).</p>`, { icon: "🔌" });
     const fast = this.card("Fast Grid Controller", `
